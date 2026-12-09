@@ -40,11 +40,13 @@ export const state = {
   history: [],    // { t, tipo, temaId, itemId, ok, nota }
   extra: {},      // temaId -> [{ id, src:'ia'|'material'|'nota', titulo, md, fecha }]
   extraItems: {}, // temaId -> { tarjetas:[], quiz:[], oral:[] } agregados por IA
-  audios: {},     // temaId -> { fecha, dur } (los blobs van aparte)
-  settings: { geminiKey: '', geminiModel: '', voice: '', rate: 1, examDate: '2026-12-11', pausas: true },
+  audios: {},     // temaId -> { fecha, dur, size, estilo } (los blobs van aparte, en 'audio:<id>')
+  sprints: [],    // [{ id, inicio, fin, objetivo, temas:[], cerrado, retro, t }]
+  tomb: {},       // ids borrados (para que la sincronización no los reviva)
+  settings: { geminiKey: '', geminiModel: '', voice: '', rate: 1, pausas: true, audioEstilo: 'narrador', vozA: 'Kore', vozB: 'Puck', groqKey: '', openrouterKey: '', sbUrl: '', sbAnon: '', sbEmail: '' },
 };
 
-const BLOCKS = ['progress', 'srs', 'history', 'extra', 'extraItems', 'audios', 'settings'];
+const BLOCKS = ['progress', 'srs', 'history', 'extra', 'extraItems', 'audios', 'sprints', 'tomb', 'settings'];
 
 export async function loadState() {
   for (const b of BLOCKS) {
@@ -73,16 +75,16 @@ export function save(block) {
 export function exportBackup() {
   const data = {};
   for (const b of BLOCKS) data[b] = state[b];
-  data.settings = { ...state.settings, geminiKey: '' };
-  return { app: 'studio', version: 1, fecha: new Date().toISOString(), data };
+  data.settings = { ...state.settings, geminiKey: '', groqKey: '', openrouterKey: '' };
+  return { app: 'studio', version: 2, fecha: new Date().toISOString(), data };
 }
 
 export async function importBackup(obj) {
   if (!obj || obj.app !== 'studio' || !obj.data) throw new Error('El archivo no es un respaldo de Studio.');
-  const key = state.settings.geminiKey;
+  const keep = { geminiKey: state.settings.geminiKey, groqKey: state.settings.groqKey, openrouterKey: state.settings.openrouterKey };
   for (const b of BLOCKS) {
-    if (obj.data[b] !== undefined) state[b] = obj.data[b];
+    if (obj.data[b] !== undefined) state[b] = b === 'settings' ? { ...state.settings, ...obj.data[b] } : obj.data[b];
   }
-  state.settings.geminiKey = state.settings.geminiKey || key;
+  for (const k of Object.keys(keep)) state.settings[k] = state.settings[k] || keep[k];
   for (const b of BLOCKS) await kv.set(b, state[b]);
 }

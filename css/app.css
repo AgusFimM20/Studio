@@ -34,7 +34,7 @@ svg{flex-shrink:0}
 .topbar.two{flex-direction:column;align-items:stretch;gap:10px}
 .topbar .t-left{display:flex;flex-direction:column;gap:2px;min-width:0}
 .topbar .t-kicker{font-size:13px;color:var(--muted);font-weight:500}
-.topbar h1{font-size:30px;font-weight:700;line-height:1.1;overflow-wrap:anywhere}
+.topbar h1{font-size:30px;font-weight:700;line-height:1.1;overflow-wrap:break-word;hyphens:auto;-webkit-hyphens:auto}
 .topbar .t-right{display:flex;gap:8px;align-items:center;flex-shrink:0}
 .back{width:44px;height:44px;border-radius:22px;background:var(--card);border:1px solid var(--line2);display:flex;align-items:center;justify-content:center}
 

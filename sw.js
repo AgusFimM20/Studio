@@ -1,11 +1,11 @@
 // Service worker: guarda la app y el contenido para usarla sin conexión.
-const VERSION = '0.1.0';
+const VERSION = '0.3.0';
 const CACHE = 'studio-' + VERSION;
 const FILES = [
   './', './index.html', './manifest.webmanifest', './css/app.css',
-  './js/app.js', './js/store.js', './js/fsrs.js', './js/md.js', './js/icons.js', './js/tts.js', './js/gemini.js',
+  './js/app.js', './js/store.js', './js/fsrs.js', './js/md.js', './js/icons.js', './js/tts.js', './js/gemini.js', './js/player.js', './js/sync.js',
   './content/index.json', './content/dei.json',
-  './vendor/mammoth.browser.min.js',
+  './vendor/mammoth.browser.min.js', './vendor/supabase.js',
   './fonts/inter-latin-400-normal.woff2', './fonts/inter-latin-500-normal.woff2', './fonts/inter-latin-600-normal.woff2', './fonts/inter-latin-700-normal.woff2',
   './fonts/space-grotesk-latin-600-normal.woff2', './fonts/space-grotesk-latin-700-normal.woff2',
   './icons/icon-192.png', './icons/icon-512.png', './icons/apple-touch-icon.png',

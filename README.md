@@ -7,6 +7,11 @@ App de estudio personal (PWA). Funciona en iPhone y en la computadora, también 
 - Tarjetas con repaso espaciado (FSRS-4.5), quiz rápido, simulacro de final oral y método Feynman.
 - Escuchar: lectura en voz alta con las voces del dispositivo, con pausas para responder.
 - Cargar material con Gemini: PDF, Word, texto, fotos, audio y video de clases (File API, en tramos de 30 min).
+- Audios con voz natural (Gemini TTS): guion hablado con pausas para responder, guardado en el dispositivo, suena con la pantalla bloqueada.
+- Defensa de tesis: a partir del PDF o Word arma capítulos, preguntas del tribunal, puntos débiles y guion de exposición con cronómetro.
+- Sprints de estudio con tablero y retro; plan diario según la fecha del examen.
+- IAs de respaldo (Groq, OpenRouter) y modo manual para usar ChatGPT, NotebookLM o Claude copiando y pegando.
+- Sincronización entre dispositivos con Supabase (tabla `studio_data`, SQL en Ajustes).
 - Botón de actualizar arriba a la derecha. Respaldo por archivo.
 
 ## Estructura

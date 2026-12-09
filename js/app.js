@@ -4,8 +4,10 @@ import { md, esc, plain } from './md.js';
 import { I, STATUS_ICON } from './icons.js';
 import * as tts from './tts.js';
 import * as G from './gemini.js';
+import * as player from './player.js';
+import * as sync from './sync.js';
 
-export const VERSION = '0.1.0';
+export const VERSION = '0.3.0';
 const $ = (sel, el = document) => el.querySelector(sel);
 const view = $('#view');
 
@@ -48,6 +50,7 @@ function setEstado(temaId, est, auto = false) {
   const p = state.progress[temaId] || {};
   if (auto && (p.estado === 'aprendido' || p.estado === 'visto')) return;
   p.estado = est;
+  p.t = Date.now();
   if (est === 'visto' && !p.vistoEn) p.vistoEn = Date.now();
   if (est === 'aprendido') p.aprendidoEn = Date.now();
   state.progress[temaId] = p;
@@ -206,7 +209,7 @@ function renderTop() {
 
 function renderNav(route) {
   const base = route.split('/')[0];
-  const map = { tema: 'temario', quiz: 'practicar', repaso: 'practicar', oral: 'practicar', feynman: 'practicar', cargar: 'mas', ajustes: 'mas', materia: 'mas' };
+  const map = { tema: 'temario', quiz: 'practicar', repaso: 'practicar', oral: 'practicar', feynman: 'practicar', ensayo: 'temario', sprint: 'hoy', cargar: 'mas', ajustes: 'mas', materia: 'mas' };
   const cur = map[base] || base;
   $('#tabbar').innerHTML = TABS.map((t) => `<a href="#/${t.r}" class="${cur === t.r ? 'on' : ''}">${t.i}${t.n}</a>`).join('');
   $('#sidebar').innerHTML = `<span class="brand">Studio</span>
@@ -247,7 +250,11 @@ ROUTES.hoy = () => {
   const c = counts(m);
   const dias = diasHasta(m.examen?.fecha);
   const due = dueCards(m).slice(0, 40);
-  const plan = [...temasDe(m)].sort((a, b) => prioridad(b) - prioridad(a)).slice(0, 4);
+  const faltan = temasDe(m).filter((t) => estado(t.id) !== 'aprendido' || aRepasar(t.id)).length;
+  const porDia = dias && dias > 0 ? Math.min(10, Math.max(2, Math.ceil(faltan / dias))) : 4;
+  const sp = sprintActivo(m);
+  const pool = sp ? temasDe(m).filter((t) => sp.temas.includes(t.id)) : temasDe(m);
+  const plan = [...pool].filter((t) => estado(t.id) !== 'aprendido' || aRepasar(t.id)).sort((a, b) => prioridad(b) - prioridad(a)).slice(0, porDia);
     view.innerHTML = `
     <section class="card dark col" style="gap:12px">
       <div class="row" style="justify-content:space-between">
@@ -268,10 +275,11 @@ ROUTES.hoy = () => {
       <a class="btn" href="#/repaso">${due.length ? 'Empezar' : 'Repasar igual'}</a>
     </section>
 
+    ${sp ? sprintCard(m, sp) : `<a class="card row" href="#/sprint" style="padding:12px 14px"><span class="playbtn">${I.list}</span><span class="col grow" style="gap:2px"><b style="font-size:14px">Armar un sprint</b><span class="small muted">Objetivo de unos días, tablero y retro al cierre</span></span></a>`}
     <section class="col" style="gap:8px">
-      <span class="kicker">Para hoy, según tu avance</span>
+      <span class="kicker">Para hoy${dias && dias > 0 ? ` · ${porDia} temas por día para llegar al examen` : ', según tu avance'}</span>
       <div class="card" style="padding:4px 0">
-        ${plan.map((t) => `<a class="topic" href="#/tema/${t.id}" style="border-top:none">${iconoTema(t)}<span class="tn">${esc(t.nombre)}</span>${aRepasar(t.id) ? '<span class="tag warn">A repasar</span>' : t.enApuntes === false ? '<span class="tag warn">Falta en apuntes</span>' : ''}</a>`).join('')}
+        ${plan.length ? '' : '<div class="empty">Todo aprendido. Hacé un simulacro para confirmarlo.</div>'}${plan.map((t) => `<a class="topic" href="#/tema/${t.id}" style="border-top:none">${iconoTema(t)}<span class="tn">${esc(t.nombre)}</span>${aRepasar(t.id) ? '<span class="tag warn">A repasar</span>' : t.enApuntes === false ? '<span class="tag warn">Falta en apuntes</span>' : ''}</a>`).join('')}
       </div>
     </section>
 
@@ -290,7 +298,7 @@ ROUTES.hoy = () => {
 
 ROUTES.temario = () => {
   const m = materiaActual();
-  top = { kicker: m?.oficial || 'Temario', title: m?.nombre || 'Temario' };
+  top = { kicker: m?.oficial || 'Temario', title: m?.nombre || 'Temario', small: (m?.nombre || '').length > 22 };
   if (!m) { view.innerHTML = `<div class="empty">No hay materias.</div>`; return; }
   const filtro = sessionStorage.getItem('filtro') || 'todos';
   const open = JSON.parse(sessionStorage.getItem('open') || '{}');
@@ -332,7 +340,9 @@ ROUTES.tema = (id) => {
       ${it.quiz.length ? `<a class="btn ghost sm" href="#/quiz/tema/${id}">Quiz</a>` : ''}
       ${it.oral.length ? `<a class="btn ghost sm" href="#/oral/tema/${id}">Oral</a>` : ''}
       ${it.tarjetas.length ? `<a class="btn ghost sm" href="#/repaso/tema/${id}">Tarjetas</a>` : ''}
+      ${t.tipo === 'guion' ? `<a class="btn sm" href="#/ensayo/${id}">${I.clock} Ensayar con cronómetro</a>` : ''}
     </div>
+    ${state.audios[id] ? `<div class="row small muted" style="gap:8px">${I.head.replace('width="22" height="22"', 'width="16" height="16"')}<span class="grow">Audio con voz natural descargado · ${Math.max(1, Math.round((state.audios[id].dur || 0) / 60))} min</span><button class="btn ghost sm" style="height:32px;font-size:12px" data-act="share-audio" data-id="${id}">Guardar en Archivos</button></div>` : ''}
     ${aRepasar(id) ? `<div class="chip warn" style="align-self:flex-start;height:auto;padding:8px 12px;white-space:normal">Lo tenías aprendido, pero tus últimas respuestas bajaron. Conviene repasarlo.</div>` : ''}
     <article class="col" style="gap:14px">
       ${(t.bloques || []).map(bloque).join('')}
@@ -581,70 +591,163 @@ function segmentosTema(id, conPausas) {
 function palabras(id) { return segmentosTema(id, false).reduce((a, s) => a + s.text.split(/\s+/).length, 0); }
 
 function escucharTema(id) {
-  tts.setOptions({ voice: state.settings.voice, rate: state.settings.rate });
-  tts.play(TEMAS.get(id).tema.nombre, segmentosTema(id, state.settings.pausas));
-  setEstado(id, 'visto', true);
+  player.setRate(state.settings.rate || 1);
+  player.play(TEMAS.get(id).tema.nombre, [{ id, title: TEMAS.get(id).tema.nombre }]);
 }
 
 function escucharRepaso(min = 20) {
   const m = materiaActual();
   const orden = [...temasDe(m)].sort((a, b) => prioridad(b) - prioridad(a));
-  const segs = [];
   let total = 0;
   const elegidos = [];
   for (const t of orden) {
-    const mins = palabras(t.id) / 150 + (state.settings.pausas ? 0.6 : 0);
+    const mins = state.audios[t.id] ? (state.audios[t.id].dur || 300) / 60 : palabras(t.id) / 150 + (state.settings.pausas ? 0.6 : 0);
     if (total + mins > min && elegidos.length) break;
     total += mins;
     elegidos.push(t);
-    segs.push(...segmentosTema(t.id, state.settings.pausas));
   }
-  tts.setOptions({ voice: state.settings.voice, rate: state.settings.rate });
-  tts.play(`Repaso: ${elegidos.length} temas`, segs);
+  player.setRate(state.settings.rate || 1);
+  player.play(`Repaso: ${elegidos.length} temas`, elegidos.map((t) => ({ id: t.id, title: t.nombre })));
   toast(`Repaso de ${elegidos.length} temas, unos ${Math.round(total)} minutos`);
 }
+
+player.configure({
+  getBlob: async (id) => { try { const a = await kv.get('audio:' + id); return a ? a.blob : null; } catch (e) { return null; } },
+  getSegments: (id) => segmentosTema(id, state.settings.pausas),
+  onItem: (id) => setEstado(id, 'visto', true),
+});
+
+// ---------- Audios con voz natural (Gemini) ----------
+const audioJobs = new Map(); // temaId -> texto de estado
+async function generarAudio(id) {
+  if (audioJobs.has(id)) return;
+  const ref = TEMAS.get(id);
+  const t = ref.tema;
+  const charla = state.settings.audioEstilo === 'charla';
+  const base = [...(t.bloques || []), ...(state.extra[id] || [])].map((b) => b.md).join('\n\n');
+  const orales = items(id).oral.slice(0, 2).map((o) => `Pregunta: ${o.q} Puntos clave: ${(o.guia || []).join('; ')}`).join('\n');
+  const setJob = (txt) => { audioJobs.set(id, txt); refreshEscuchar(); };
+  try {
+    setJob('Escribiendo el guion...');
+    const guion = await G.generate(state.settings, { temperature: 0.6, parts: [{ text: `Materia: ${ref.materia.nombre}. Tema: ${t.nombre}.
+Material:
+${base}
+${orales}
+
+Escribí un guion para escuchar mientras el alumno entrena o camina, para preparar un final oral. Entre 600 y 900 palabras.
+${charla ? 'Formato: diálogo entre A (docente que explica) y B (alumna que pregunta y resume). Cada línea empieza con "A:" o "B:".' : 'Formato: un solo narrador, docente, hablando directo al alumno.'}
+Estilo: español rioplatense, oral, frases cortas, un ejemplo concreto, sin listas ni símbolos. Empezá diciendo el nombre del tema.
+Incluí dos momentos de práctica: hacé una pregunta de examen, escribí la marca [PAUSA] sola en una línea, y después da la respuesta modelo breve.
+Cerrá con un resumen de tres oraciones. No inventes datos que no estén en el material.` }] });
+    const partes = guion.split(/\n?\s*\[PAUSA\]\s*\n?/i);
+    const voices = { A: state.settings.vozA || 'Kore', B: state.settings.vozB || 'Puck' };
+    const chunks = []; let rate = 24000;
+    for (let i = 0; i < partes.length; i++) {
+      let turns = [];
+      if (charla) {
+        for (const line of partes[i].split('\n').map((x) => x.trim()).filter(Boolean)) {
+          const m2 = line.match(/^([AB])\s*:\s*(.*)$/);
+          if (m2) turns.push({ speaker: m2[1], text: m2[2] }); else if (turns.length) turns[turns.length - 1].text += ' ' + line; else turns.push({ speaker: 'A', text: line });
+        }
+      } else turns = [{ text: partes[i].replace(/\n+/g, ' ').trim() }];
+      // Grupos de hasta ~2500 caracteres por llamada
+      const grupos = []; let g = []; let n = 0;
+      for (const tu of turns) { if (n + tu.text.length > 2500 && g.length) { grupos.push(g); g = []; n = 0; } g.push(tu); n += tu.text.length; }
+      if (g.length) grupos.push(g);
+      for (let k = 0; k < grupos.length; k++) {
+        setJob(`Generando voz: parte ${i + 1}.${k + 1}...`);
+        const r = await G.speak(state.settings, grupos[k], { voices, onWait: (sec) => setJob(`Límite gratuito: reintento en ${sec} s...`) });
+        rate = r.rate; chunks.push(...r.pcm);
+      }
+      if (i < partes.length - 1) chunks.push(G.silence(10, rate));
+    }
+    const blob = G.makeWav(chunks, rate);
+    const dur = (blob.size - 44) / (rate * 2);
+    await kv.set('audio:' + id, { blob, fecha: Date.now(), dur, estilo: charla ? 'charla' : 'narrador', guion });
+    state.audios[id] = { fecha: Date.now(), dur, size: blob.size, estilo: charla ? 'charla' : 'narrador' };
+    save('audios');
+    audioJobs.delete(id);
+    toast(`Audio listo: ${t.nombre}`);
+  } catch (e) {
+    audioJobs.set(id, 'Error: ' + (e.message || e));
+    setTimeout(() => { audioJobs.delete(id); refreshEscuchar(); }, 8000);
+  }
+  refreshEscuchar();
+}
+
+async function generarAudiosUnidad(uid) {
+  const u = materiaActual().unidades.find((x) => x.id === uid);
+  for (const t of u.temas) if (!state.audios[t.id]) await generarAudio(t.id);
+}
+
+async function borrarAudio(id) { await kv.del('audio:' + id); delete state.audios[id]; save('audios'); refreshEscuchar(); }
+
+async function compartirAudio(id) {
+  const a = await kv.get('audio:' + id);
+  if (!a) return;
+  const name = TEMAS.get(id).tema.nombre.replace(/[^\p{L}\p{N} ._-]/gu, '').slice(0, 60) + '.wav';
+  const file = new File([a.blob], name, { type: 'audio/wav' });
+  if (navigator.canShare && navigator.canShare({ files: [file] })) { try { await navigator.share({ files: [file], title: name }); return; } catch (e) { if (e.name === 'AbortError') return; } }
+  const el = document.createElement('a'); el.href = URL.createObjectURL(file); el.download = name; el.click(); setTimeout(() => URL.revokeObjectURL(el.href), 5000);
+}
+
+function refreshEscuchar() { if (location.hash.startsWith('#/escuchar')) ROUTES.escuchar(); }
 
 ROUTES.escuchar = () => {
   const m = materiaActual();
   top = { kicker: m?.nombre || '', title: 'Escuchar' };
-  const st = tts.status();
-  const rates = [0.9, 1, 1.15, 1.3, 1.5];
+  const st = player.status();
+  const fmt = (x) => `${Math.floor(x / 60)}:${String(Math.floor(x % 60)).padStart(2, '0')}`;
+  const puedeGenerar = !!state.settings.geminiKey && navigator.onLine;
+  const nAudios = Object.keys(state.audios).length;
+  const scroll = window.scrollY;
   view.innerHTML = `
-    ${!tts.supported() ? `<div class="empty">Este navegador no puede leer en voz alta.</div>` : ''}
     <section class="card listen col" style="gap:16px;padding:20px">
       <div class="col" style="gap:4px">
-        <span class="kicker" style="color:#8E9BFF">${st.playing ? 'Reproduciendo · sin internet' : st.total ? 'En pausa' : 'Nada en reproducción'}</span>
-        <span style="font-family:var(--head);font-size:22px;font-weight:600;line-height:1.2">${esc(st.title || 'Elegí un tema o armá un repaso')}</span>
-        <span class="small muted" id="tts-line" style="min-height:36px;line-height:1.4">${esc(st.text ? (st.kind === 'pregunta' ? 'Pregunta: ' : '') + st.text.slice(0, 120) : '')}</span>
+        <span class="kicker" style="color:#8E9BFF">${st.playing ? (st.natural ? 'Reproduciendo · voz natural' : 'Reproduciendo · voz del dispositivo') : st.total ? 'En pausa' : 'Nada en reproducción'}${st.total > 1 ? ` · ${st.pos + 1} de ${st.total}` : ''}</span>
+        <span style="font-family:var(--head);font-size:22px;font-weight:600;line-height:1.2">${esc(st.item || 'Elegí un tema o armá un repaso')}</span>
+        <span class="small muted" style="min-height:36px;line-height:1.4">${esc(st.natural ? `${fmt(st.time)} / ${fmt(st.dur)}` : (st.line || '').slice(0, 120))}</span>
       </div>
-      <div class="pbar" style="background:#2C3038"><i style="width:${st.total ? (st.idx / st.total) * 100 : 0}%;background:#8E9BFF"></i></div>
+      <div class="pbar" style="background:#2C3038"><i style="width:${(st.progress || 0) * 100}%;background:#8E9BFF"></i></div>
       <div class="row" style="justify-content:space-between">
         <button class="ctl" data-act="rate" aria-label="Velocidad">${String(state.settings.rate).replace('.', ',')}x</button>
-        <button class="ctl" style="border:none;width:52px;height:52px" data-act="skip" data-n="-1" aria-label="Retroceder">${I.rew}</button>
+        <button class="ctl" style="border:none;width:52px;height:52px" data-act="seek" data-n="-15" aria-label="Retroceder">${I.rew}</button>
         <button class="bigplay" data-act="tts-toggle" aria-label="${st.playing ? 'Pausar' : 'Reproducir'}">${st.playing ? I.pause : I.play}</button>
-        <button class="ctl" style="border:none;width:52px;height:52px" data-act="skip" data-n="1" aria-label="Adelantar">${I.fwd}</button>
-        <button class="ctl ${state.settings.pausas ? 'on' : ''}" data-act="pausas" aria-label="Pausas para responder">${I.q}</button>
+        <button class="ctl" style="border:none;width:52px;height:52px" data-act="seek" data-n="15" aria-label="Adelantar">${I.fwd}</button>
+        <button class="ctl" data-act="pnext" aria-label="Siguiente tema">${I.back.replace('m15 18-6-6 6-6', 'm9 18 6-6-6-6')}</button>
       </div>
-      <span class="small muted" style="line-height:1.45">Con las pausas activadas, el audio te hace preguntas y espera 12 segundos para que respondas en voz alta. Voz: ${esc(st.voice || 'la del sistema')}.</span>
+      <div class="row small" style="justify-content:space-between;gap:8px;flex-wrap:wrap">
+        <button class="ctl ${state.settings.pausas ? 'on' : ''}" style="width:auto;padding:0 12px;font-size:12px" data-act="pausas">${state.settings.pausas ? 'Pausas para responder: sí' : 'Pausas para responder: no'}</button>
+        <span class="muted">${nAudios} audios con voz natural</span>
+      </div>
     </section>
     <button class="btn block" data-act="listen-review">Armar repaso de 20 min</button>
-    ${(m?.unidades || []).map((u) => `<section class="col" style="gap:0"><span class="kicker" style="padding:8px 0">${esc(u.num)} · ${esc(u.nombre)}</span>
-      ${u.temas.map((t) => `<div class="qrow"><button class="playbtn" data-act="listen-tema" data-id="${t.id}" aria-label="Escuchar ${esc(t.nombre)}">${I.play}</button><span class="col grow" style="gap:2px"><span style="font-size:15px;font-weight:500">${esc(t.nombre)}</span><span class="small muted">${Math.max(1, Math.round(palabras(t.id) / 150 * (1 / (state.settings.rate || 1))))} min</span></span>${STATUS_ICON[estado(t.id)] || ''}</div>`).join('')}
+    ${!state.settings.geminiKey ? `<p class="small muted" style="line-height:1.5">Para descargar audios con voz natural cargá la clave de Gemini en Ajustes. Mientras tanto se usa la voz del dispositivo.</p>` : ''}
+    ${(m?.unidades || []).map((u) => `<section class="col" style="gap:0">
+      <div class="row" style="padding:8px 0"><span class="kicker grow">${esc(u.num)} · ${esc(u.nombre)}</span>${puedeGenerar && u.temas.some((t) => !state.audios[t.id]) ? `<button class="btn ghost sm" style="height:32px;font-size:12px" data-act="gen-unidad" data-id="${u.id}">Generar todos</button>` : ''}</div>
+      ${u.temas.map((t) => { const a = state.audios[t.id]; const job = audioJobs.get(t.id); return `<div class="qrow">
+        <button class="playbtn" data-act="listen-tema" data-id="${t.id}" aria-label="Escuchar ${esc(t.nombre)}">${I.play}</button>
+        <span class="col grow" style="gap:2px"><span style="font-size:15px;font-weight:500">${esc(t.nombre)}</span>
+          <span class="small ${job ? '' : 'muted'}" style="${job ? 'color:var(--accent)' : ''}">${job ? esc(job) : a ? `Voz natural · ${Math.max(1, Math.round(a.dur / 60))} min · ${(a.size / 1048576).toFixed(0)} MB` : `Voz del dispositivo · ${Math.max(1, Math.round(palabras(t.id) / 150))} min`}</span></span>
+        ${job ? '<span class="spinner"></span>' : a ? `<button class="btn ghost sm" style="height:32px;padding:0 10px;font-size:12px" data-act="del-audio" data-id="${t.id}" aria-label="Borrar audio">Borrar</button>` : puedeGenerar ? `<button class="btn ghost sm" style="height:32px;padding:0 10px;font-size:12px" data-act="gen-audio" data-id="${t.id}">Generar</button>` : ''}
+      </div>`; }).join('')}
     </section>`).join('')}
-    <p class="small muted" style="line-height:1.5">Si la voz se corta al bloquear el iPhone, dejá la pantalla prendida mientras tanto. En la próxima versión vienen audios descargables con voz natural.</p>`;
-  const off = tts.onChange(() => { if (location.hash.startsWith('#/escuchar')) ROUTES.escuchar(); });
+    <p class="small muted" style="line-height:1.5">Los audios con voz natural ocupan unos 10 MB cada uno, quedan en el teléfono y siguen sonando con la pantalla bloqueada. Estilo y voces en Ajustes.</p>`;
+  window.scrollTo(0, scroll);
+  let last = 0;
+  const off = player.onChange(() => { const now = Date.now(); if (now - last > 900 && location.hash.startsWith('#/escuchar')) { last = now; ROUTES.escuchar(); } });
   cleanup = off;
 };
 
 function renderPlayer() {
   const p = $('#player');
-  const st = tts.status();
+  const st = player.status();
   const onListen = location.hash.startsWith('#/escuchar');
   if (!st.total || onListen) { p.hidden = true; return; }
   p.hidden = false;
-  p.innerHTML = `<span class="mp-t">${esc(st.title)}</span><button data-act="tts-toggle" aria-label="${st.playing ? 'Pausar' : 'Reproducir'}">${st.playing ? I.pause : I.play}</button><button data-act="tts-stop" aria-label="Cerrar">${I.close}</button>`;
+  p.innerHTML = `<span class="mp-t">${esc(st.item || st.title)}</span><button data-act="tts-toggle" aria-label="${st.playing ? 'Pausar' : 'Reproducir'}">${st.playing ? I.pause : I.play}</button><button data-act="tts-stop" aria-label="Cerrar">${I.close}</button>`;
 }
-tts.onChange(renderPlayer);
+player.onChange(() => { clearTimeout(renderPlayer._t); renderPlayer._t = setTimeout(renderPlayer, 300); });
 
 // ---------- Más: material, ajustes, respaldo ----------
 ROUTES.mas = () => {
@@ -652,7 +755,9 @@ ROUTES.mas = () => {
   view.innerHTML = `
     <a class="card row" href="#/cargar"><span class="playbtn">${I.upload}</span><span class="col grow" style="gap:2px"><b>Cargar material</b><span class="small muted">Apuntes, PDF, Word, fotos, clases grabadas</span></span></a>
     <a class="card row" href="#/materia"><span class="playbtn">${I.book}</span><span class="col grow" style="gap:2px"><b>Nueva materia</b><span class="small muted">Pegá el temario y la IA lo ordena</span></span></a>
-    <a class="card row" href="#/ajustes"><span class="playbtn">${I.gear}</span><span class="col grow" style="gap:2px"><b>Ajustes</b><span class="small muted">Clave de Gemini, voz, fecha del final</span></span></a>
+    <a class="card row" href="#/materia/tesis"><span class="playbtn">${I.mic}</span><span class="col grow" style="gap:2px"><b>Defensa de tesis</b><span class="small muted">Subí la tesis: preguntas del tribunal, puntos débiles y guion</span></span></a>
+    <a class="card row" href="#/sprint"><span class="playbtn">${I.list}</span><span class="col grow" style="gap:2px"><b>Sprint</b><span class="small muted">Objetivo de unos días, tablero y retro</span></span></a>
+    <a class="card row" href="#/ajustes"><span class="playbtn">${I.gear}</span><span class="col grow" style="gap:2px"><b>Ajustes</b><span class="small muted">Gemini, voces, IAs de respaldo, sincronización</span></span></a>
     <section class="card col" style="gap:10px">
       <b>Respaldo</b>
       <p class="small muted" style="line-height:1.5">Tu avance vive en este dispositivo. Exportalo para pasarlo a la compu o guardarlo en Archivos. La clave de Gemini no se exporta.</p>
@@ -685,6 +790,39 @@ ROUTES.ajustes = () => {
       <button class="btn ghost sm" data-act="speak" data-text="Hola. Esta es la voz que vas a escuchar en tus repasos.">${I.play} Probar voz</button>
       <p class="small muted" style="line-height:1.5">En iPhone podés bajar más voces en Ajustes › Accesibilidad › Contenido leído › Voces › Español.</p>
     </section>
+    <section class="card col" style="gap:10px">
+      <b>Audios con voz natural (Gemini)</b>
+      <label class="lbl" for="aes">Estilo</label>
+      <select id="aes" data-act="set" data-k="audioEstilo"><option value="narrador" ${st.audioEstilo !== 'charla' ? 'selected' : ''}>Un docente que explica (recomendado)</option><option value="charla" ${st.audioEstilo === 'charla' ? 'selected' : ''}>Charla entre docente y alumna</option></select>
+      <div class="grid2"><div class="col"><label class="lbl" for="va">Voz principal</label><select id="va" data-act="set" data-k="vozA">${G.VOICES.map((v) => `<option ${st.vozA === v ? 'selected' : ''}>${v}</option>`).join('')}</select></div>
+      <div class="col"><label class="lbl" for="vb">Segunda voz</label><select id="vb" data-act="set" data-k="vozB">${G.VOICES.map((v) => `<option ${st.vozB === v ? 'selected' : ''}>${v}</option>`).join('')}</select></div></div>
+      <p class="small muted" style="line-height:1.5">Los audios se generan desde Escuchar. Si cambiás de voz, los ya generados quedan como estaban.</p>
+    </section>
+    <section class="card col" style="gap:10px">
+      <b>IAs de respaldo (opcional)</b>
+      <p class="small muted" style="line-height:1.5">Si Gemini se queda sin cupo, el texto se procesa con estas. Las dos tienen cuentas gratuitas: console.groq.com y openrouter.ai.</p>
+      <label class="lbl" for="gq">Clave de Groq</label><input id="gq" type="password" data-act="set" data-k="groqKey" value="${esc(st.groqKey || '')}" autocomplete="off">
+      <label class="lbl" for="orr">Clave de OpenRouter</label><input id="orr" type="password" data-act="set" data-k="openrouterKey" value="${esc(st.openrouterKey || '')}" autocomplete="off">
+    </section>
+    <section class="card col" style="gap:10px" id="sync-sec">
+      <b>Sincronizar iPhone y computadora</b>
+      <p class="small muted" style="line-height:1.5">Con una cuenta gratuita de Supabase tu avance pasa de un dispositivo al otro. Los audios no se sincronizan, porque ocupan mucho.</p>
+      <details><summary class="small" style="cursor:pointer;font-weight:600">Cómo configurarlo (una sola vez)</summary>
+        <ol class="small" style="line-height:1.6;padding-left:18px">
+          <li>Creá una cuenta en supabase.com y un proyecto nuevo (plan gratuito).</li>
+          <li>En el proyecto, abrí SQL Editor, pegá el código de abajo y tocá Run.</li>
+          <li>En Project Settings › API copiá la URL del proyecto y la clave pública (anon o publishable).</li>
+          <li>Pegalas acá, poné tu email y una contraseña, y tocá Entrar. Si Supabase te manda un email de confirmación, abrilo y volvé a tocar Entrar.</li>
+          <li>Repetí el paso 4 en el otro dispositivo con el mismo email y contraseña.</li>
+        </ol>
+        <button class="btn ghost sm" data-act="copy-sql">Copiar código SQL</button></details>
+      <label class="lbl" for="sbu">URL del proyecto</label><input id="sbu" type="text" data-act="set" data-k="sbUrl" value="${esc(st.sbUrl || '')}" placeholder="https://xxxx.supabase.co" autocomplete="off">
+      <label class="lbl" for="sbk">Clave pública</label><input id="sbk" type="password" data-act="set" data-k="sbAnon" value="${esc(st.sbAnon || '')}" autocomplete="off">
+      <label class="lbl" for="sbe">Email</label><input id="sbe" type="text" inputmode="email" data-act="set" data-k="sbEmail" value="${esc(st.sbEmail || '')}" autocomplete="username">
+      <label class="lbl" for="sbp">Contraseña</label><input id="sbp" type="password" autocomplete="current-password">
+      <div class="btnrow"><button class="btn sm" data-act="sb-login">Entrar</button><button class="btn ghost sm" data-act="sb-sync">Sincronizar ahora</button></div>
+      <span class="small muted" id="sb-out">${st.lastSync ? 'Última sincronización: ' + new Date(st.lastSync).toLocaleString('es-AR') : ''}</span>
+    </section>
     ${m ? `<section class="card col" style="gap:10px">
       <b>Fecha del examen · ${esc(m.nombre)}</b>
       <input type="date" data-act="exam-date" value="${esc(m.examen?.fecha || '')}">
@@ -716,6 +854,11 @@ ROUTES.cargar = () => {
     <label class="lbl" for="mat-nota">Indicaciones para la IA (opcional)</label>
     <input id="mat-nota" type="text" placeholder="Ej: esta clase fue sobre la Unidad IV">
     <button class="btn block" data-act="procesar" ${state.settings.geminiKey ? '' : 'disabled'}>${I.sparkle} Procesar con IA</button>
+    <details class="card"><summary style="font-weight:600;cursor:pointer">Sin clave o sin cupo: hacerlo con otra IA</summary>
+      <div class="col" style="gap:10px;margin-top:10px"><span class="small muted" style="line-height:1.5">1. Copiá el pedido. 2. Abrí ChatGPT, Gemini, NotebookLM o Claude, adjuntá tu material y pegalo. 3. Copiá la respuesta completa y pegala acá.</span>
+      <button class="btn ghost sm" data-act="mat-copy">Copiar pedido</button>
+      <textarea id="mat-json" placeholder="Pegá acá la respuesta (JSON)"></textarea>
+      <button class="btn sm" data-act="mat-manual">Usar esta respuesta</button></div></details>
     <div id="mat-log" class="col" style="gap:8px"></div>`;
 };
 
@@ -847,17 +990,33 @@ function mediaDuration(file) {
 }
 
 // ---------- Nueva materia ----------
-ROUTES.materia = () => {
-  top = { kicker: 'Más', title: 'Nueva materia', back: '#/mas' };
-  view.innerHTML = `
+ROUTES.materia = (tipo) => {
+  top = { kicker: 'Más', title: tipo === 'tesis' ? 'Defensa de tesis' : 'Nueva materia', back: '#/mas' };
+  const tabs = `<div class="seg" style="grid-template-columns:repeat(2,minmax(0,1fr))"><button class="${tipo !== 'tesis' ? 'on' : ''}" data-act="go" data-href="#/materia">Materia con temario</button><button class="${tipo === 'tesis' ? 'on' : ''}" data-act="go" data-href="#/materia/tesis">Defensa de tesis</button></div>`;
+  if (tipo === 'tesis') {
+    view.innerHTML = `${tabs}
+      <p class="small muted" style="line-height:1.5">Subí tu tesis y la IA arma: resumen, capítulos con tarjetas, 12 a 20 preguntas probables del tribunal con cómo responderlas, puntos débiles y un guion de exposición para ensayar con cronómetro.</p>
+      <label class="lbl" for="te-n">Título (opcional)</label><input id="te-n" type="text">
+      <div class="grid2"><div class="col"><label class="lbl" for="te-f">Fecha de la defensa</label><input id="te-f" type="date"></div><div class="col"><label class="lbl" for="te-min">Minutos de exposición</label><input id="te-min" type="text" inputmode="numeric" value="20"></div></div>
+      <label class="drop" style="cursor:pointer">${I.upload}<b id="te-fname">Elegí la tesis</b><span class="small muted">PDF o Word</span><input type="file" id="te-file" hidden accept=".pdf,.docx,.txt,.md,application/pdf"></label>
+      <button class="btn block" data-act="te-ia" ${state.settings.geminiKey ? '' : 'disabled'}>${I.sparkle} Preparar la defensa con IA</button>
+      <details class="card"><summary style="font-weight:600;cursor:pointer">Sin clave o sin cupo: hacerlo con otra IA</summary>
+        <div class="col" style="gap:10px;margin-top:10px"><span class="small muted" style="line-height:1.5">1. Copiá el pedido. 2. Abrí ChatGPT, Gemini, NotebookLM o Claude, adjuntá la tesis y pegalo. 3. Copiá la respuesta completa y pegala acá.</span>
+        <button class="btn ghost sm" data-act="te-copy">Copiar pedido</button>
+        <textarea id="te-json" placeholder="Pegá acá la respuesta (JSON)"></textarea>
+        <button class="btn sm" data-act="te-manual">Crear con esta respuesta</button></div></details>
+      <div id="nm-out"></div>`;
+    return;
+  }
+  view.innerHTML = `${tabs}
     <label class="lbl" for="nm-n">Nombre</label>
-    <input id="nm-n" type="text" placeholder="Ej: Defensa de tesis">
+    <input id="nm-n" type="text" placeholder="Ej: Comercio Exterior II">
     <label class="lbl" for="nm-f">Fecha del examen (opcional)</label>
     <input id="nm-f" type="date">
-    <label class="lbl" for="nm-t">Temario o índice</label>
-    <textarea id="nm-t" style="min-height:200px" placeholder="Pegá el programa, el índice de la tesis o una lista de temas. Sin IA: una línea por tema, y las líneas que empiezan con # son unidades."></textarea>
+    <label class="lbl" for="nm-t">Temario o programa</label>
+    <textarea id="nm-t" style="min-height:200px" placeholder="Pegá el programa o una lista de temas. Sin IA: una línea por tema, y las líneas que empiezan con # son unidades."></textarea>
     <div class="btnrow">
-      ${state.settings.geminiKey ? `<button class="btn" data-act="nm-ia">${I.sparkle} Ordenar con IA</button>` : ''}
+      ${state.settings.geminiKey || state.settings.groqKey || state.settings.openrouterKey ? `<button class="btn" data-act="nm-ia">${I.sparkle} Ordenar con IA</button>` : ''}
       <button class="btn ghost" data-act="nm-manual">Crear sin IA</button>
     </div>
     <div id="nm-out"></div>`;
@@ -888,11 +1047,8 @@ async function crearMateria(conIA) {
     id, nombre, propia: true, examen: { tipo: 'oral', fecha },
     unidades: unidades.map((u, i) => ({ id: `${id}-u${i + 1}`, num: romanos[i] || String(i + 1), nombre: u.nombre, temas: u.temas.map((t, j) => ({ id: `${id}-u${i + 1}-t${j + 1}`, nombre: t, bloques: [], tarjetas: [], quiz: [], oral: [] })) })),
   };
-  const propias = (await kv.get('materias')) || [];
-  propias.push(mat);
-  await kv.set('materias', propias);
-  state.settings.materia = id; save('settings');
-  await loadContent();
+  mat.t = Date.now();
+  await guardarMateria(mat);
   toast('Materia creada. Cargá material para generar resúmenes y preguntas.');
   location.hash = '#/temario';
 }
@@ -959,6 +1115,206 @@ async function iaFeynman(id) {
   } catch (e) { out.innerHTML = `<div class="small" style="color:#9A1B1B">${esc(e.message)}</div>`; }
 }
 
+
+// ---------- Sprints (estudio ágil) ----------
+function sprintActivo(m) {
+  return (state.sprints || []).find((x) => !x.cerrado && x.materia === m?.id) || null;
+}
+
+function sprintStats(sp) {
+  const ts = sp.temas.map((id) => TEMAS.get(id)?.tema).filter(Boolean);
+  const col = { porVer: [], vistos: [], aprendidos: [] };
+  for (const t of ts) {
+    const e = estado(t.id);
+    if (e === 'aprendido' && !aRepasar(t.id)) col.aprendidos.push(t); else if (e === 'pendiente') col.porVer.push(t); else col.vistos.push(t);
+  }
+  const total = (new Date(sp.fin) - new Date(sp.inicio)) / 86400000 + 1;
+  const hoy = Math.min(total, Math.max(1, Math.floor((Date.now() - new Date(sp.inicio + 'T00:00:00')) / 86400000) + 1));
+  return { col, total: Math.round(total), hoy, ts };
+}
+
+function sprintCard(m, sp) {
+  const s = sprintStats(sp);
+  const vencido = new Date(sp.fin + 'T23:59:59') < new Date();
+  return `<a class="card col" href="#/sprint" style="gap:10px">
+    <div class="row"><span class="kicker grow">Sprint · ${vencido ? 'terminó: hacé la retro' : `día ${s.hoy} de ${s.total}`}</span><span class="small muted">${s.col.aprendidos.length}/${s.ts.length}</span></div>
+    <b style="font-size:16px;line-height:1.3">${esc(sp.objetivo)}</b>
+    <div class="grid2" style="grid-template-columns:repeat(3,minmax(0,1fr));gap:6px">
+      <span class="col" style="background:var(--soft);border-radius:12px;padding:8px 10px;gap:0"><b style="font-family:var(--head);font-size:20px">${s.col.porVer.length}</b><span class="small muted">Por ver</span></span>
+      <span class="col" style="background:var(--accent-soft);border-radius:12px;padding:8px 10px;gap:0"><b style="font-family:var(--head);font-size:20px;color:var(--accent-ink)">${s.col.vistos.length}</b><span class="small" style="color:var(--accent-ink)">Vistos</span></span>
+      <span class="col" style="background:var(--ok-soft);border-radius:12px;padding:8px 10px;gap:0"><b style="font-family:var(--head);font-size:20px;color:var(--ok)">${s.col.aprendidos.length}</b><span class="small" style="color:var(--ok)">Aprendidos</span></span>
+    </div></a>`;
+}
+
+const hoyISO = (d = 0) => { const x = new Date(Date.now() + d * 86400000); return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`; };
+
+ROUTES.sprint = () => {
+  const m = materiaActual();
+  const sp = sprintActivo(m);
+  top = { kicker: m?.nombre || '', title: 'Sprint', back: '#/hoy' };
+  if (!sp) {
+    const dias = diasHasta(m.examen?.fecha);
+    const dur = dias && dias > 0 && dias < 7 ? dias : 7;
+    const sug = [...temasDe(m)].filter((t) => estado(t.id) !== 'aprendido' || aRepasar(t.id)).sort((a, b) => prioridad(b) - prioridad(a));
+    const n = Math.min(sug.length, dias && dias > 0 && dias < 7 ? sug.length : Math.max(4, Math.round(dur * 1.5)));
+    const pick = new Set(sug.slice(0, n).map((t) => t.id));
+    view.innerHTML = `
+      <p class="muted" style="line-height:1.5">Un sprint es un tramo corto con un objetivo concreto. La app arma el tablero con tus temas y al cierre te muestra qué salió y qué falló, para planear el siguiente.</p>
+      <label class="lbl" for="sp-fin">Termina el</label>
+      <input type="date" id="sp-fin" value="${hoyISO(dur - 1)}">
+      <label class="lbl" for="sp-obj">Objetivo</label>
+      <input type="text" id="sp-obj" value="${esc(dias && dias > 0 && dias < 7 ? `Llegar al final con ${n} temas aprendidos` : `Aprender ${n} temas`)}">
+      <span class="kicker">Temas del sprint (sugeridos por prioridad)</span>
+      <div class="card" style="padding:4px 16px">${m.unidades.map((u) => u.temas.map((t) => `<label class="check"><input type="checkbox" data-sp="${t.id}" ${pick.has(t.id) ? 'checked' : ''}><span>${esc(u.num)} · ${esc(t.nombre)}</span></label>`).join('')).join('')}</div>
+      <button class="btn block" data-act="sp-crear">Empezar sprint</button>`;
+    return;
+  }
+  const st = sprintStats(sp);
+  const vencido = new Date(sp.fin + 'T23:59:59') < new Date();
+  const columna = (nombre, lista, color) => `<section class="col" style="gap:6px"><span class="kicker" style="color:${color}">${nombre} · ${lista.length}</span><div class="card" style="padding:4px 0">${lista.length ? lista.map((t) => `<a class="topic" href="#/tema/${t.id}" style="border-top:none">${iconoTema(t)}<span class="tn">${esc(t.nombre)}</span></a>`).join('') : '<div class="empty" style="padding:12px">Nada acá</div>'}</div></section>`;
+  // Retro: errores del período
+  const desde = new Date(sp.inicio + 'T00:00:00').getTime();
+  const errores = {};
+  for (const h of state.history) if (h.t >= desde && h.temaId && sp.temas.includes(h.temaId) && h.ok === false) errores[h.temaId] = (errores[h.temaId] || 0) + 1;
+  const peores = Object.entries(errores).sort((a, b) => b[1] - a[1]).slice(0, 5);
+  const practicas = state.history.filter((h) => h.t >= desde).length;
+  view.innerHTML = `
+    <section class="card dark col" style="gap:8px"><span class="kicker">${vencido ? 'Terminó' : `Día ${st.hoy} de ${st.total}`} · hasta ${esc(sp.fin.split('-').reverse().join('/'))}</span><h2>${esc(sp.objetivo)}</h2>
+      <div class="pbar" style="background:#3A3E47;height:8px"><i style="width:${(st.col.aprendidos.length / Math.max(1, st.ts.length)) * 100}%;background:#4ED1A7"></i><i style="width:${(st.col.vistos.length / Math.max(1, st.ts.length)) * 100}%;background:#8E9BFF"></i></div></section>
+    ${columna('Por ver', st.col.porVer, 'var(--muted)')}
+    ${columna('Vistos, falta afianzar', st.col.vistos, 'var(--accent)')}
+    ${columna('Aprendidos', st.col.aprendidos, 'var(--ok)')}
+    <section class="card col" style="gap:8px">
+      <b>Retro${vencido ? '' : ' (parcial)'}</b>
+      <span class="small muted">${practicas} prácticas en este sprint · ${st.col.aprendidos.length} de ${st.ts.length} temas aprendidos</span>
+      ${peores.length ? `<span class="small"><b>Donde más fallaste:</b> ${peores.map(([id, n]) => `${esc(TEMAS.get(id).tema.nombre)} (${n})`).join(', ')}</span>` : '<span class="small muted">Sin errores registrados todavía.</span>'}
+      <label class="lbl" for="sp-retro">¿Qué funcionó y qué cambiarías?</label>
+      <textarea id="sp-retro" style="min-height:80px">${esc(sp.retro || '')}</textarea>
+      <div class="btnrow"><button class="btn ghost sm" data-act="sp-retro">Guardar nota</button><button class="btn sm" data-act="sp-cerrar">Cerrar sprint</button></div>
+      <span class="small muted">Al cerrar, lo que no llegó a aprendido pasa como sugerencia al próximo sprint.</span>
+    </section>
+    ${(state.sprints || []).filter((x) => x.cerrado && x.materia === m.id).slice(-3).reverse().map((x) => `<div class="card small col" style="gap:4px"><b>${esc(x.objetivo)}</b><span class="muted">${esc(x.inicio)} a ${esc(x.fin)} · ${x.logrados || 0} de ${x.temas.length} aprendidos</span>${x.retro ? `<span>${esc(x.retro)}</span>` : ''}</div>`).join('')}`;
+};
+
+// ---------- Ensayo de exposición (tesis) ----------
+ROUTES.ensayo = (id) => {
+  const ref = TEMAS.get(id);
+  if (!ref) { view.innerHTML = '<div class="empty">No encontré el guion.</div>'; return; }
+  const t = ref.tema;
+  const min = ref.materia.exposicionMin || 20;
+  top = { kicker: 'Ensayo de la exposición', title: `${min} minutos`, back: `#/tema/${id}` };
+  const secciones = (t.bloques || []).map((b) => b.md).join('\n').split('\n').filter((l) => /^#{1,4}\s/.test(l)).map((l) => l.replace(/^#+\s*/, ''));
+  if (!session || session.kind !== 'ensayo' || session.id !== id) session = { kind: 'ensayo', id, start: null, acc: 0, marks: [] };
+  const s = session;
+  view.innerHTML = `
+    <section class="card dark col" style="gap:10px;align-items:center;text-align:center;padding:28px">
+      <span class="timer" id="en-clock" style="font-size:56px">0:00</span>
+      <span class="small" style="color:#B8BDC7" id="en-rest"></span>
+      <div class="btnrow" style="width:100%"><button class="btn" data-act="en-toggle">${s.start ? 'Pausar' : s.acc ? 'Seguir' : 'Empezar'}</button><button class="btn ghost" data-act="en-mark" ${s.start ? '' : 'disabled'}>Siguiente parte</button></div>
+    </section>
+    ${secciones.length ? `<div class="card" style="padding:4px 16px">${secciones.map((sec, k) => `<div class="check" style="cursor:default"><span style="width:24px;font-weight:700;color:${k < s.marks.length ? 'var(--ok)' : k === s.marks.length ? 'var(--accent)' : 'var(--muted)'}">${k + 1}</span><span class="grow">${esc(sec)}</span><span class="small muted">${s.marks[k] ? Math.floor(s.marks[k] / 60) + ':' + String(Math.floor(s.marks[k] % 60)).padStart(2, '0') : ''}</span></div>`).join('')}</div>` : ''}
+    <button class="btn ghost sm" data-act="en-reset">Reiniciar</button>
+    <article class="prose">${md((t.bloques || []).map((b) => b.md).join('\n\n'))}</article>`;
+  const clock = $('#en-clock'), rest = $('#en-rest');
+  const tick = () => {
+    if (!clock.isConnected) return;
+    const sec = (s.acc + (s.start ? Date.now() - s.start : 0)) / 1000;
+    clock.textContent = `${Math.floor(sec / 60)}:${String(Math.floor(sec % 60)).padStart(2, '0')}`;
+    const left = min * 60 - sec;
+    rest.textContent = left >= 0 ? `Quedan ${Math.ceil(left / 60)} min` : `Te pasaste ${Math.ceil(-left / 60)} min`;
+    clock.style.color = left < 0 ? '#FFB27D' : '';
+  };
+  tick();
+  const iv = setInterval(tick, 500);
+  cleanup = () => clearInterval(iv);
+};
+
+// ---------- Defensa de tesis ----------
+const PROMPT_TESIS = (titulo, min) => `Sos director de tesis y preparás a un alumno para la defensa oral de su tesis${titulo ? ` "${titulo}"` : ''} (carrera de comercio internacional). Usá SOLO el contenido de la tesis.
+Devolvé SOLO un JSON con esta forma:
+{"titulo": "...",
+ "resumen_md": "resumen de la tesis en markdown: problema, objetivos, hipótesis, metodología, resultados y conclusiones",
+ "capitulos": [{"nombre": "Capítulo ...", "temas": [{"nombre": "sección o idea central", "md": "resumen claro en markdown, con los datos y argumentos clave de la tesis", "tarjetas": [{"f": "pregunta corta", "b": "respuesta"}], "oral": [{"q": "pregunta que podría hacer el tribunal", "guia": ["punto clave de la respuesta"]}]}]}],
+ "tribunal": [{"q": "pregunta probable del tribunal", "guia": ["cómo responderla, punto por punto"], "tipo": "metodología | marco teórico | resultados | limitaciones | aportes | actualidad"}],
+ "debilidades": [{"punto": "posible crítica o debilidad", "respuesta": "cómo defenderla con argumentos de la propia tesis"}],
+ "guion_md": "guion de exposición de ${min} minutos. Cada parte con un título ### que incluya el tiempo, por ejemplo ### Introducción (2 min), y debajo qué decir"}
+Reglas: español rioplatense, claro. Entre 2 y 5 temas por capítulo, 2 o 3 tarjetas y 1 o 2 preguntas por tema, entre 12 y 20 preguntas de tribunal, entre 4 y 8 debilidades. Datos exactos de la tesis (cifras, autores, fechas): no inventes ninguno.`;
+
+function materiaDesdeTesis(r, fecha, min) {
+  const id = 'm' + Date.now().toString(36);
+  const romanos = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI', 'XII', 'XIII', 'XIV'];
+  const unidades = [];
+  const mkTema = (uid, j, x) => ({ id: `${uid}-t${j + 1}`, nombre: x.nombre, bloques: x.md ? [{ src: 'apuntes', titulo: 'De tu tesis (resumido por IA)', md: x.md }] : [], tarjetas: x.tarjetas || [], quiz: x.quiz || [], oral: x.oral || [], tipo: x.tipo });
+  const uDef = `${id}-u0`;
+  unidades.push({ id: uDef, num: 'D', nombre: 'La defensa', temas: [
+    mkTema(uDef, 0, { nombre: 'Resumen de la tesis', md: r.resumen_md || '' }),
+    mkTema(uDef, 1, { nombre: 'Guion de la exposición', md: r.guion_md || '', tipo: 'guion' }),
+    mkTema(uDef, 2, { nombre: 'Preguntas del tribunal', md: (r.tribunal || []).map((q) => `- **${q.tipo || 'pregunta'}:** ${q.q}`).join('\n'), oral: (r.tribunal || []).map((q) => ({ q: q.q, guia: q.guia || [] })) }),
+    mkTema(uDef, 3, { nombre: 'Puntos débiles y cómo defenderlos', md: (r.debilidades || []).map((d) => `### ${d.punto}\n${d.respuesta}`).join('\n\n'), oral: (r.debilidades || []).map((d) => ({ q: `El tribunal objeta: ${d.punto} ¿Qué responde?`, guia: [d.respuesta] })) }),
+  ] });
+  (r.capitulos || []).forEach((c, i) => {
+    const uid = `${id}-u${i + 1}`;
+    unidades.push({ id: uid, num: romanos[i] || String(i + 1), nombre: c.nombre, temas: (c.temas || []).map((x, j) => mkTema(uid, j, x)) });
+  });
+  return { id, nombre: `Defensa: ${r.titulo || 'tesis'}`.slice(0, 80), propia: true, tipo: 'tesis', exposicionMin: min, examen: { tipo: 'oral', fecha }, unidades, t: Date.now() };
+}
+
+async function guardarMateria(mat) {
+  const propias = (await kv.get('materias')) || [];
+  const i = propias.findIndex((x) => x.id === mat.id);
+  if (i >= 0) propias[i] = mat; else propias.push(mat);
+  await kv.set('materias', propias);
+  state.settings.materia = mat.id; save('settings');
+  await loadContent();
+}
+
+async function crearTesis(manualJSON) {
+  const out = $('#nm-out');
+  const fecha = $('#te-f').value;
+  const min = +($('#te-min').value || 20);
+  const titulo = $('#te-n').value.trim();
+  let r;
+  try {
+    if (manualJSON) r = G.parseJSON(manualJSON);
+    else {
+      const file = $('#te-file').files[0];
+      if (!file) { toast('Elegí el archivo de la tesis.'); return; }
+      const onWait = (sec, prov) => { out.innerHTML = `<div class="card row small"><span class="spinner"></span><span>${prov ? 'Probando con ' + prov + '...' : `Límite gratuito: reintento en ${sec} s...`}</span></div>`; };
+      out.innerHTML = `<div class="card row small"><span class="spinner"></span><span>Leyendo la tesis...</span></div>`;
+      let part;
+      const ext = (file.name.split('.').pop() || '').toLowerCase();
+      if (ext === 'docx') { await loadScript('./vendor/mammoth.browser.min.js'); part = { text: (await window.mammoth.extractRawText({ arrayBuffer: await file.arrayBuffer() })).value }; }
+      else if (ext === 'txt' || ext === 'md') part = { text: await file.text() };
+      else if (file.size < 15 * 1024 * 1024) part = { inline_data: { mime_type: file.type || 'application/pdf', data: await G.fileToBase64(file) } };
+      else { const f = await G.uploadFile(state.settings, file, (p) => { out.innerHTML = `<div class="card row small"><span class="spinner"></span><span>Subiendo: ${Math.round(p * 100)}%</span></div>`; }); part = { file_data: { mime_type: f.mimeType, file_uri: f.uri } }; }
+      out.innerHTML = `<div class="card row small"><span class="spinner"></span><span>Armando capítulos, preguntas del tribunal y guion. Puede tardar un par de minutos...</span></div>`;
+      r = await G.generate(state.settings, { json: true, temperature: 0.3, onWait, parts: [part, { text: PROMPT_TESIS(titulo, min) }] });
+    }
+    if (titulo) r.titulo = titulo;
+    const mat = materiaDesdeTesis(r, fecha, min);
+    await guardarMateria(mat);
+    toast('Defensa armada: revisá los capítulos y el guion');
+    location.hash = '#/temario';
+  } catch (e) { out.innerHTML = `<div class="card small" style="color:#9A1B1B">${esc(e.message || String(e))}</div>`; }
+}
+
+async function copiar(texto) {
+  try { await navigator.clipboard.writeText(texto); toast('Copiado. Pegalo en ChatGPT, Gemini, NotebookLM o Claude.'); }
+  catch (e) { const ta = document.createElement('textarea'); ta.value = texto; document.body.appendChild(ta); ta.select(); document.execCommand('copy'); ta.remove(); toast('Copiado'); }
+}
+
+function promptMaterial(m, nota) {
+  const temario = m.unidades.map((u) => `Unidad ${u.num}: ${u.nombre}\n` + u.temas.map((t) => `  [${t.id}] ${t.nombre}`).join('\n')).join('\n');
+  return `Sos un tutor universitario. Te adjunto material de estudio (archivo o texto). Este es el temario de la materia "${m.nombre}":
+${temario}
+${nota ? `Indicaciones: ${nota}\n` : ''}
+Devolvé SOLO un JSON con esta forma:
+{"resumen_general": "markdown breve de qué trata el material",
+ "asignaciones": [{"temaId": "id exacto del temario, entre corchetes arriba", "titulo": "título corto", "md": "resumen del material para ese tema, en markdown simple, con definiciones y ejemplos del propio material", "tarjetas": [{"f": "pregunta corta", "b": "respuesta"}], "quiz": [{"q": "pregunta", "ops": ["A","B","C","D"], "ok": 0, "exp": "por qué"}], "oral": [{"q": "pregunta de examen oral", "guia": ["punto clave 1", "punto clave 2"]}]}],
+ "temas_nuevos": [{"unidad": "número romano", "nombre": "tema del material que no está en el temario"}]}
+Reglas: español rioplatense, sin relleno, basado en el material. Entre 2 y 4 tarjetas, 1 a 3 preguntas de quiz y 1 a 2 de oral por tema.`;
+}
+
 // ---------- Eventos ----------
 document.addEventListener('click', async (ev) => {
   const el = ev.target.closest('[data-act]');
@@ -973,10 +1329,15 @@ document.addEventListener('click', async (ev) => {
     case 'estado': setEstado(el.dataset.id, el.dataset.v); if (el.dataset.v === 'aprendido') toast('Marcado como aprendido'); route(); break;
     case 'listen-tema': escucharTema(el.dataset.id); if (location.hash.startsWith('#/escuchar')) ROUTES.escuchar(); else renderPlayer(); break;
     case 'listen-review': escucharRepaso(20); location.hash = '#/escuchar'; break;
-    case 'tts-toggle': tts.toggle(); break;
-    case 'tts-stop': tts.stop(); break;
-    case 'skip': tts.skip(+el.dataset.n); break;
-    case 'rate': { const r = [0.9, 1, 1.15, 1.3, 1.5]; const i = r.indexOf(state.settings.rate); state.settings.rate = r[(i + 1) % r.length]; save('settings'); tts.setOptions({ rate: state.settings.rate }); ROUTES.escuchar(); break; }
+    case 'tts-toggle': player.toggle(); break;
+    case 'tts-stop': player.stop(); break;
+    case 'seek': player.seek(+el.dataset.n); break;
+    case 'pnext': player.next(1); break;
+    case 'gen-audio': generarAudio(el.dataset.id); break;
+    case 'gen-unidad': generarAudiosUnidad(el.dataset.id); break;
+    case 'del-audio': borrarAudio(el.dataset.id); break;
+    case 'share-audio': compartirAudio(el.dataset.id); break;
+    case 'rate': { const r = [0.9, 1, 1.15, 1.3, 1.5]; const i = r.indexOf(state.settings.rate); state.settings.rate = r[(i + 1) % r.length]; save('settings'); player.setRate(state.settings.rate); ROUTES.escuchar(); break; }
     case 'pausas': state.settings.pausas = !state.settings.pausas; save('settings'); ROUTES.escuchar(); toast(state.settings.pausas ? 'Pausas para responder activadas' : 'Pausas desactivadas'); break;
     case 'speak': tts.setOptions({ voice: state.settings.voice, rate: state.settings.rate }); tts.play('Lectura', [{ text: el.dataset.text }]); break;
     case 'flip': if (s && s.kind === 'repaso' && !s.shown) { s.shown = true; route(); } break;
@@ -1005,9 +1366,10 @@ document.addEventListener('click', async (ev) => {
     case 'feynman-ia': iaFeynman(el.dataset.id); break;
     case 'feynman-self': $('#fey-self').hidden = false; record('feynman', el.dataset.id, null, true); setEstado(el.dataset.id, 'visto', true); break;
     case 'ia-tema': iaTema(el.dataset.id, el.dataset.modo); break;
-    case 'del-extra': { const l = state.extra[el.dataset.tema] || []; state.extra[el.dataset.tema] = l.filter((b) => b.id !== el.dataset.id); save('extra'); route(); break; }
+    case 'del-extra': { const l = state.extra[el.dataset.tema] || []; state.extra[el.dataset.tema] = l.filter((b) => b.id !== el.dataset.id); state.tomb[el.dataset.id] = Date.now(); save('extra'); save('tomb'); route(); break; }
     case 'export': {
-      const blob = new Blob([JSON.stringify(exportBackup(), null, 1)], { type: 'application/json' });
+      const bk = exportBackup(); bk.data.materias = (await kv.get('materias')) || [];
+      const blob = new Blob([JSON.stringify(bk, null, 1)], { type: 'application/json' });
       const name = `studio-respaldo-${new Date().toISOString().slice(0, 10)}.json`;
       const file = new File([blob], name, { type: 'application/json' });
       if (navigator.canShare && navigator.canShare({ files: [file] })) { try { await navigator.share({ files: [file], title: 'Respaldo de Studio' }); break; } catch (e) { if (e.name === 'AbortError') break; } }
@@ -1028,6 +1390,41 @@ document.addEventListener('click', async (ev) => {
     case 'procesar': procesarMaterial(); break;
     case 'aceptar-material': aceptarMaterial(); break;
     case 'nm-ia': crearMateria(true); break;
+    case 'go': location.hash = el.dataset.href; break;
+    case 'te-ia': crearTesis(); break;
+    case 'te-copy': copiar(PROMPT_TESIS($('#te-n').value.trim(), +($('#te-min').value || 20))); break;
+    case 'te-manual': { const v = $('#te-json').value.trim(); if (!v) { toast('Pegá la respuesta primero.'); break; } crearTesis(v); break; }
+    case 'mat-copy': copiar(promptMaterial(MATERIAS.find((x) => x.id === $('#mat-materia').value), $('#mat-nota').value.trim())); break;
+    case 'mat-manual': { const v = $('#mat-json').value.trim(); if (!v) { toast('Pegá la respuesta primero.'); break; } try { const m2 = MATERIAS.find((x) => x.id === $('#mat-materia').value); mostrarResultado(m2, G.parseJSON(v), 'otra IA', ''); } catch (e) { toast('No pude leer esa respuesta. Copiala completa.'); } break; }
+    case 'copy-sql': copiar(sync.SQL); break;
+    case 'sb-login': {
+      const out = $('#sb-out'); out.textContent = 'Entrando...';
+      try {
+        state.settings.sbUrl = $('#sbu').value.trim(); state.settings.sbAnon = $('#sbk').value.trim(); state.settings.sbEmail = $('#sbe').value.trim(); save('settings');
+        const r = await sync.signIn(state.settings.sbEmail, $('#sbp').value);
+        if (r.needsConfirm) { out.textContent = 'Te mandamos un email de confirmación. Abrilo y volvé a tocar Entrar.'; break; }
+        out.textContent = 'Sesión iniciada. Sincronizando...';
+        await sync.syncNow(); await loadContent(); out.textContent = 'Listo: sincronizado.';
+      } catch (e) { out.textContent = e.message; }
+      break;
+    }
+    case 'sb-sync': { const out = $('#sb-out'); out.textContent = 'Sincronizando...'; try { await sync.syncNow(); await loadContent(); out.textContent = 'Listo: sincronizado.'; } catch (e) { out.textContent = e.message; } break; }
+    case 'sp-crear': {
+      const m2 = materiaActual();
+      const temas = [...document.querySelectorAll('[data-sp]')].filter((c) => c.checked).map((c) => c.dataset.sp);
+      if (!temas.length) { toast('Elegí al menos un tema.'); break; }
+      state.sprints.push({ id: 's' + Date.now().toString(36), materia: m2.id, inicio: hoyISO(), fin: $('#sp-fin').value || hoyISO(6), objetivo: $('#sp-obj').value.trim() || 'Sprint', temas, t: Date.now() });
+      save('sprints'); toast('Sprint creado'); location.hash = '#/hoy'; break;
+    }
+    case 'sp-retro': { const sp = sprintActivo(materiaActual()); if (sp) { sp.retro = $('#sp-retro').value; sp.t = Date.now(); save('sprints'); toast('Nota guardada'); } break; }
+    case 'sp-cerrar': {
+      const sp = sprintActivo(materiaActual()); if (!sp) break;
+      sp.retro = $('#sp-retro').value; sp.cerrado = Date.now(); sp.logrados = sprintStats(sp).col.aprendidos.length; sp.t = Date.now();
+      save('sprints'); toast('Sprint cerrado. Armá el próximo.'); route(); break;
+    }
+    case 'en-toggle': if (session && session.kind === 'ensayo') { if (session.start) { session.acc += Date.now() - session.start; session.start = null; } else session.start = Date.now(); route(); } break;
+    case 'en-mark': if (session && session.kind === 'ensayo' && session.start) { const tot = (session.acc + Date.now() - session.start) / 1000; const prev = session.marks.reduce((a, b) => a + b, 0); session.marks.push(tot - prev); route(); } break;
+    case 'en-reset': session = null; route(); break;
     case 'nm-manual': crearMateria(false); break;
   }
 });
@@ -1035,6 +1432,8 @@ document.addEventListener('click', async (ev) => {
 document.addEventListener('change', async (ev) => {
   const el = ev.target;
   if (el.dataset.act === 'oral-check' && session) { session.checked[el.dataset.k] = el.checked; return; }
+  if (el.dataset.act === 'set') { state.settings[el.dataset.k] = el.value.trim(); if (el.dataset.k === 'groqKey') state.settings.groqModel = ''; if (el.dataset.k === 'openrouterKey') state.settings.openrouterModel = ''; save('settings'); toast('Guardado'); return; }
+  if (el.id === 'te-file' && el.files[0]) { $('#te-fname').textContent = `${el.files[0].name} · ${(el.files[0].size / 1048576).toFixed(1)} MB`; return; }
   if (el.dataset.act === 'voice') { state.settings.voice = el.value; save('settings'); tts.setOptions({ voice: el.value }); return; }
   if (el.dataset.act === 'pick-materia') { state.settings.materia = el.value; save('settings'); route(); return; }
   if (el.dataset.act === 'exam-date') {
@@ -1043,7 +1442,7 @@ document.addEventListener('change', async (ev) => {
     toast('Fecha guardada'); return;
   }
   if (el.dataset.act === 'import' && el.files[0]) {
-    try { await importBackup(JSON.parse(await el.files[0].text())); toast('Respaldo importado'); route(); }
+    try { const obj = JSON.parse(await el.files[0].text()); await importBackup(obj); if (obj.data && obj.data.materias) await kv.set('materias', obj.data.materias); await loadContent(); toast('Respaldo importado'); route(); }
     catch (e) { toast(e.message || 'No se pudo importar'); }
     return;
   }
@@ -1067,4 +1466,15 @@ window.addEventListener('offline', renderTop);
   tts.setOptions({ voice: state.settings.voice, rate: state.settings.rate });
   await route();
   registerSW();
+  autoSync();
 })();
+
+let syncing = false;
+async function autoSync() {
+  if (syncing || !navigator.onLine || !state.settings.sbUrl || !state.settings.sbAnon) return;
+  syncing = true;
+  try { if (await sync.user()) { await sync.syncNow(); await loadContent(); if (/^(#\/?(hoy|temario)?)?$/.test(location.hash)) route(); } } catch (e) { console.warn('sync', e); }
+  syncing = false;
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') autoSync(); });
+setInterval(autoSync, 10 * 60 * 1000);
