@@ -7,6 +7,9 @@ export const SQL = `create table if not exists public.studio_data (
   updated_at timestamptz not null default now()
 );
 alter table public.studio_data enable row level security;
+drop policy if exists "leer lo propio" on public.studio_data;
+drop policy if exists "crear lo propio" on public.studio_data;
+drop policy if exists "editar lo propio" on public.studio_data;
 create policy "leer lo propio" on public.studio_data for select using (auth.uid() = user_id);
 create policy "crear lo propio" on public.studio_data for insert with check (auth.uid() = user_id);
 create policy "editar lo propio" on public.studio_data for update using (auth.uid() = user_id);
