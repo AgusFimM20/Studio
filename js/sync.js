@@ -9,7 +9,9 @@ export const SQL = `create table if not exists public.studio_data (
 alter table public.studio_data enable row level security;
 create policy "leer lo propio" on public.studio_data for select using (auth.uid() = user_id);
 create policy "crear lo propio" on public.studio_data for insert with check (auth.uid() = user_id);
-create policy "editar lo propio" on public.studio_data for update using (auth.uid() = user_id);`;
+create policy "editar lo propio" on public.studio_data for update using (auth.uid() = user_id);
+grant usage on schema public to authenticated;
+grant select, insert, update on public.studio_data to authenticated;`;
 
 let sb = null;
 let sbKey = '';
@@ -117,7 +119,7 @@ export async function syncNow() {
   const { data: ud } = await c.auth.getUser();
   if (!ud.user) throw new Error('Iniciá sesión para sincronizar.');
   const { data: row, error } = await c.from('studio_data').select('data, updated_at').eq('user_id', ud.user.id).maybeSingle();
-  if (error) throw new Error(/relation|does not exist|schema cache/i.test(error.message) ? 'Falta crear la tabla en Supabase (copiá el SQL de Ajustes).' : error.message);
+  if (error) throw new Error(/relation|does not exist|schema cache/i.test(error.message) ? 'Falta crear la tabla en Supabase (copiá el SQL de Ajustes).' : /permission denied/i.test(error.message) ? 'Supabase no dio permiso sobre la tabla. Corré de nuevo el SQL de Ajustes (incluye los permisos).' : error.message);
   const local = await snapshot();
   const merged = row ? merge(local, row.data) : local;
   // Aplicar localmente
