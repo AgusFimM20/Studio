@@ -8,7 +8,7 @@ import * as player from './player.js';
 import * as sync from './sync.js';
 import { DIAGRAMS, renderDiagram } from './diagrams.js';
 
-export const VERSION = '0.3.1';
+export const VERSION = '0.4.0';
 const $ = (sel, el = document) => el.querySelector(sel);
 const view = $('#view');
 
@@ -30,8 +30,18 @@ async function loadContent() {
   for (const m of MATERIAS) for (const u of m.unidades) for (const t of u.temas) TEMAS.set(t.id, { tema: t, unidad: u, materia: m });
 }
 
+const archivadas = () => state.settings.archivadas || [];
+const activas = () => MATERIAS.filter((m) => !archivadas().includes(m.id));
+
+function selectorMaterias() {
+  const act = activas();
+  const cur = materiaActual();
+  if (act.length < 2 && !archivadas().length) return '';
+  return `<div class="filters">${act.map((m) => `<button class="fbtn ${m.id === cur?.id ? 'on' : ''}" data-act="materia-go" data-id="${m.id}">${esc(m.nombre.length > 28 ? m.nombre.slice(0, 26) + '…' : m.nombre)}</button>`).join('')}<a class="fbtn" href="#/materias" style="display:inline-flex;align-items:center">Todas</a></div>`;
+}
+
 function materiaActual() {
-  return MATERIAS.find((m) => m.id === state.settings.materia) || MATERIAS[0];
+  return MATERIAS.find((m) => m.id === state.settings.materia) || activas()[0] || MATERIAS[0];
 }
 function temasDe(m) { return m ? m.unidades.flatMap((u) => u.temas) : []; }
 
@@ -210,16 +220,17 @@ function renderTop() {
 
 function renderNav(route) {
   const base = route.split('/')[0];
-  const map = { graficos: 'practicar', tema: 'temario', quiz: 'practicar', repaso: 'practicar', oral: 'practicar', feynman: 'practicar', ensayo: 'temario', sprint: 'hoy', cargar: 'mas', ajustes: 'mas', materia: 'mas' };
+  const map = { materias: 'mas', graficos: 'practicar', tema: 'temario', quiz: 'practicar', repaso: 'practicar', oral: 'practicar', feynman: 'practicar', ensayo: 'temario', sprint: 'hoy', cargar: 'mas', ajustes: 'mas', materia: 'mas' };
   const cur = map[base] || base;
   $('#tabbar').innerHTML = TABS.map((t) => `<a href="#/${t.r}" class="${cur === t.r ? 'on' : ''}">${t.i}${t.n}</a>`).join('');
   $('#sidebar').innerHTML = `<span class="brand">Studio</span>
     <nav>${TABS.map((t) => `<a href="#/${t.r}" class="${cur === t.r ? 'on' : ''}">${t.i}${t.r === 'mas' ? 'Material y ajustes' : t.n}</a>`).join('')}</nav>
     <div class="col">
       <span class="kicker" style="padding:0 10px">Materias</span>
-      ${MATERIAS.map((m) => { const c = counts(m); return `<a href="#/temario" data-act="materia" data-id="${m.id}" style="padding:8px 10px;border-radius:10px;display:flex;flex-direction:column;gap:6px;${m.id === materiaActual()?.id ? 'background:var(--bg)' : ''}">
+      ${activas().map((m) => { const c = counts(m); return `<a href="#/hoy" data-act="materia" data-id="${m.id}" style="padding:8px 10px;border-radius:10px;display:flex;flex-direction:column;gap:6px;${m.id === materiaActual()?.id ? 'background:var(--bg)' : ''}">
         <span style="font-size:14px;font-weight:600">${esc(m.nombre)}</span>
         <span class="pbar"><i style="width:${c.total ? (c.aprendido / c.total) * 100 : 0}%;background:var(--ok)"></i><i style="width:${c.total ? (c.visto / c.total) * 100 : 0}%;background:var(--accent)"></i></span></a>`; }).join('')}
+      <a href="#/materias" class="small" style="padding:6px 10px;color:var(--accent);font-weight:600">Gestionar materias</a>
     </div>`;
 }
 
@@ -257,9 +268,10 @@ ROUTES.hoy = () => {
   const pool = sp ? temasDe(m).filter((t) => sp.temas.includes(t.id)) : temasDe(m);
   const plan = [...pool].filter((t) => estado(t.id) !== 'aprendido' || aRepasar(t.id)).sort((a, b) => prioridad(b) - prioridad(a)).slice(0, porDia);
     view.innerHTML = `
+    ${selectorMaterias()}
     <section class="card dark col" style="gap:12px">
       <div class="row" style="justify-content:space-between">
-        <span class="kicker">${esc(m.examen?.tipo === 'oral' ? 'Final oral' : 'Examen')}${dias !== null ? ` · ${dias > 1 ? `en ${dias} días` : dias === 1 ? 'mañana' : dias === 0 ? 'hoy' : 'ya pasó'}` : ''}</span>
+        <span class="kicker">${esc(m.tipo === 'autodidacta' ? 'Aprendizaje propio' + (m.examen?.fecha ? ' · meta' : '') : m.tipo === 'tesis' ? 'Defensa de tesis' : m.examen?.tipo === 'oral' ? 'Final oral' : 'Examen')}${dias !== null ? ` · ${dias > 1 ? `en ${dias} días` : dias === 1 ? 'mañana' : dias === 0 ? 'hoy' : 'ya pasó'}` : ''}</span>
         <span class="kicker">${c.total} temas</span>
       </div>
       <h2 style="font-size:21px">${esc(m.nombre)}</h2>
@@ -278,7 +290,7 @@ ROUTES.hoy = () => {
 
     ${sp ? sprintCard(m, sp) : `<a class="card row" href="#/sprint" style="padding:12px 14px"><span class="playbtn">${I.list}</span><span class="col grow" style="gap:2px"><b style="font-size:14px">Armar un sprint</b><span class="small muted">Objetivo de unos días, tablero y retro al cierre</span></span></a>`}
     <section class="col" style="gap:8px">
-      <span class="kicker">Para hoy${dias && dias > 0 ? ` · ${porDia} temas por día para llegar al examen` : ', según tu avance'}</span>
+      <span class="kicker">Para hoy${dias && dias > 0 ? ` · ${porDia} temas por día para llegar ${m.tipo === 'autodidacta' ? 'a tu meta' : 'al examen'}` : ', según tu avance'}</span>
       <div class="card" style="padding:4px 0">
         ${plan.length ? '' : '<div class="empty">Todo aprendido. Hacé un simulacro para confirmarlo.</div>'}${plan.map((t) => `<a class="topic" href="#/tema/${t.id}" style="border-top:none">${iconoTema(t)}<span class="tn">${esc(t.nombre)}</span>${aRepasar(t.id) ? '<span class="tag warn">A repasar</span>' : t.enApuntes === false ? '<span class="tag warn">Falta en apuntes</span>' : ''}</a>`).join('')}
       </div>
@@ -307,7 +319,8 @@ ROUTES.temario = () => {
   const pasa = (t) => filtro === 'todos' || (filtro === 'repasar' ? aRepasar(t.id) : filtro === 'falta' ? t.enApuntes === false : estado(t.id) === filtro);
   const F = [['todos', 'Todos'], ['repasar', `A repasar · ${c.repasar}`], ['pendiente', `Pendientes · ${c.pendiente}`], ['visto', `Vistos · ${c.visto}`], ['aprendido', `Aprendidos · ${c.aprendido}`], ['falta', 'Faltaban en apuntes']];
   view.innerHTML = `
-    ${MATERIAS.length > 1 ? `<select data-act="pick-materia" aria-label="Materia">${MATERIAS.map((x) => `<option value="${x.id}" ${x.id === m.id ? 'selected' : ''}>${esc(x.nombre)}</option>`).join('')}</select>` : ''}
+    ${selectorMaterias()}
+    ${temasVacios(m).length ? `<section class="card col" style="gap:8px"><b>${temasVacios(m).length} temas todavía sin contenido</b><span class="small muted" style="line-height:1.5">Podés cargar tu material, o pedirle a la IA un primer resumen con preguntas para cada tema.</span><div class="btnrow"><a class="btn ghost sm" href="#/cargar">Cargar material</a>${state.settings.geminiKey || state.settings.groqKey || state.settings.openrouterKey ? `<button class="btn sm" data-act="gen-todo">${I.sparkle} Generar con IA</button>` : ''}</div><span class="small" id="gen-todo-out" style="color:var(--accent)">${esc(genTodoEstado || '')}</span></section>` : ''}
     <div class="filters">${F.map(([k, n]) => `<button class="fbtn ${filtro === k ? 'on' : ''}" data-act="filtro" data-v="${k}">${n}</button>`).join('')}</div>
     ${m.unidades.map((u) => {
       const ts = u.temas.filter(pasa);
@@ -345,6 +358,7 @@ ROUTES.tema = (id) => {
     </div>
     ${state.audios[id] ? `<div class="row small muted" style="gap:8px">${I.head.replace('width="22" height="22"', 'width="16" height="16"')}<span class="grow">Audio con voz natural descargado · ${Math.max(1, Math.round((state.audios[id].dur || 0) / 60))} min</span><button class="btn ghost sm" style="height:32px;font-size:12px" data-act="share-audio" data-id="${id}">Guardar en Archivos</button></div>` : ''}
     ${aRepasar(id) ? `<div class="chip warn" style="align-self:flex-start;height:auto;padding:8px 12px;white-space:normal">Lo tenías aprendido, pero tus últimas respuestas bajaron. Conviene repasarlo.</div>` : ''}
+    ${!(t.bloques || []).length && !extra.length ? `<section class="card col" style="gap:8px"><b>Este tema todavía no tiene contenido</b><span class="small muted" style="line-height:1.5">Cargá tu material o pedile a la IA un primer resumen con tarjetas, quiz y preguntas de oral. Lo que genere queda marcado como "Agregado por IA".</span><div class="btnrow"><a class="btn ghost sm" href="#/cargar">Cargar material</a><button class="btn sm" data-act="gen-tema" data-id="${id}">${I.sparkle} Generar con IA</button></div><div id="gen-out" class="small" style="color:var(--accent)"></div></section>` : ''}
     <article class="col" style="gap:14px">
       ${(t.bloques || []).map(bloque).join('')}
       ${extra.map(bloqueExtra).join('')}
@@ -763,7 +777,7 @@ ROUTES.mas = () => {
       <div class="btnrow"><button class="btn sm" data-act="copy-link">Copiar link</button><button class="btn ghost sm" data-act="share-link">Compartir</button></div>
     </section>
     <a class="card row" href="#/cargar"><span class="playbtn">${I.upload}</span><span class="col grow" style="gap:2px"><b>Cargar material</b><span class="small muted">Apuntes, PDF, Word, fotos, clases grabadas</span></span></a>
-    <a class="card row" href="#/materia"><span class="playbtn">${I.book}</span><span class="col grow" style="gap:2px"><b>Nueva materia</b><span class="small muted">Pegá el temario y la IA lo ordena</span></span></a>
+    <a class="card row" href="#/materias"><span class="playbtn">${I.book}</span><span class="col grow" style="gap:2px"><b>Materias</b><span class="small muted">Elegir cuál estudiar, crear, archivar</span></span></a>
     <a class="card row" href="#/materia/tesis"><span class="playbtn">${I.mic}</span><span class="col grow" style="gap:2px"><b>Defensa de tesis</b><span class="small muted">Subí la tesis: preguntas del tribunal, puntos débiles y guion</span></span></a>
     <a class="card row" href="#/sprint"><span class="playbtn">${I.list}</span><span class="col grow" style="gap:2px"><b>Sprint</b><span class="small muted">Objetivo de unos días, tablero y retro</span></span></a>
     <a class="card row" href="#/ajustes"><span class="playbtn">${I.gear}</span><span class="col grow" style="gap:2px"><b>Ajustes</b><span class="small muted">Gemini, voces, IAs de respaldo, sincronización</span></span></a>
@@ -1001,7 +1015,25 @@ function mediaDuration(file) {
 // ---------- Nueva materia ----------
 ROUTES.materia = (tipo) => {
   top = { kicker: 'Más', title: tipo === 'tesis' ? 'Defensa de tesis' : 'Nueva materia', back: '#/mas' };
-  const tabs = `<div class="seg" style="grid-template-columns:repeat(2,minmax(0,1fr))"><button class="${tipo !== 'tesis' ? 'on' : ''}" data-act="go" data-href="#/materia">Materia con temario</button><button class="${tipo === 'tesis' ? 'on' : ''}" data-act="go" data-href="#/materia/tesis">Defensa de tesis</button></div>`;
+  if (tipo === 'auto') top.title = 'Aprender por mi cuenta';
+  const tabs = `<div class="seg" style="grid-template-columns:repeat(3,minmax(0,1fr))"><button class="${!tipo ? 'on' : ''}" data-act="go" data-href="#/materia">Materia</button><button class="${tipo === 'auto' ? 'on' : ''}" data-act="go" data-href="#/materia/auto">Autodidacta</button><button class="${tipo === 'tesis' ? 'on' : ''}" data-act="go" data-href="#/materia/tesis">Tesis</button></div>`;
+  if (tipo === 'auto') {
+    view.innerHTML = `${tabs}
+      <p class="small muted" style="line-height:1.5">Para algo que estudiás por tu cuenta, sin programa. Contale a la IA qué querés aprender y arma un temario progresivo: primero lo esencial, después profundiza. Después genera el contenido de cada tema.</p>
+      <label class="lbl" for="au-t">¿Qué querés aprender?</label><input id="au-t" type="text" placeholder="Ej: Incoterms 2020, Power BI, inglés para negocios">
+      <label class="lbl" for="au-o">¿Para qué? (opcional)</label><input id="au-o" type="text" placeholder="Ej: para trabajar en una importadora">
+      <div class="grid2"><div class="col"><label class="lbl" for="au-n">Nivel</label><select id="au-n"><option>Desde cero</option><option>Algo sé</option><option>Avanzado</option></select></div>
+      <div class="col"><label class="lbl" for="au-h">Horas por semana</label><input id="au-h" type="text" inputmode="numeric" value="4"></div></div>
+      <label class="lbl" for="au-f">Fecha meta (opcional)</label><input id="au-f" type="date">
+      <button class="btn block" data-act="au-ia" ${state.settings.geminiKey || state.settings.groqKey || state.settings.openrouterKey ? '' : 'disabled'}>${I.sparkle} Armar el temario con IA</button>
+      <details class="card"><summary style="font-weight:600;cursor:pointer">Sin clave o sin cupo: hacerlo con otra IA</summary>
+        <div class="col" style="gap:10px;margin-top:10px"><span class="small muted" style="line-height:1.5">Copiá el pedido, pegalo en ChatGPT, Gemini o Claude, y pegá acá la respuesta.</span>
+        <button class="btn ghost sm" data-act="au-copy">Copiar pedido</button>
+        <textarea id="au-json" placeholder="Pegá acá la respuesta (JSON)"></textarea>
+        <button class="btn sm" data-act="au-manual">Crear con esta respuesta</button></div></details>
+      <div id="nm-out"></div>`;
+    return;
+  }
   if (tipo === 'tesis') {
     view.innerHTML = `${tabs}
       <p class="small muted" style="line-height:1.5">Subí tu tesis y la IA arma: resumen, capítulos con tarjetas, 12 a 20 preguntas probables del tribunal con cómo responderlas, puntos débiles y un guion de exposición para ensayar con cronómetro.</p>
@@ -1134,6 +1166,69 @@ ROUTES.graficos = () => {
   for (const [id, ref] of TEMAS) for (const b of ref.tema.bloques || []) if (b.src === 'grafico' && !donde[b.id]) donde[b.id] = id;
   view.innerHTML = Object.keys(DIAGRAMS).filter((k) => donde[k]).map((k) => `<section class="card col" style="gap:8px">${renderDiagram(k)}<a class="btn ghost sm" style="white-space:normal;height:auto;min-height:40px;padding:8px 14px;text-align:center" href="#/tema/${donde[k]}">Ver el tema: ${esc(TEMAS.get(donde[k]).tema.nombre)}</a></section>`).join('');
 };
+
+// ---------- Gestión de materias ----------
+ROUTES.materias = () => {
+  top = { kicker: 'Más', title: 'Materias', back: '#/mas' };
+  const fila = (m, arch) => { const c = counts(m); const tipo = m.tipo === 'autodidacta' ? 'Autodidacta' : m.tipo === 'tesis' ? 'Defensa de tesis' : 'Materia'; return `<section class="card col" style="gap:10px">
+    <div class="row"><div class="col grow" style="gap:2px"><b>${esc(m.nombre)}</b><span class="small muted">${tipo} · ${c.aprendido}/${c.total} temas aprendidos${m.examen?.fecha ? ' · ' + esc(m.examen.fecha.split('-').reverse().join('/')) : ''}</span></div>${m.id === materiaActual()?.id && !arch ? '<span class="chip acc">Actual</span>' : ''}</div>
+    <span class="pbar"><i style="width:${c.total ? (c.aprendido / c.total) * 100 : 0}%;background:var(--ok)"></i><i style="width:${c.total ? (c.visto / c.total) * 100 : 0}%;background:var(--accent)"></i></span>
+    <div class="btnrow">
+      ${arch ? `<button class="btn ghost sm" data-act="unarchive" data-id="${m.id}">Reactivar</button>` : `<button class="btn sm" data-act="materia-go" data-id="${m.id}">Estudiar esta</button><button class="btn ghost sm" data-act="archive" data-id="${m.id}">Archivar</button>`}
+      ${m.propia ? `<button class="btn ghost sm" data-act="del-materia" data-id="${m.id}" style="color:#9A1B1B">Borrar</button>` : ''}
+    </div></section>`; };
+  const arch = MATERIAS.filter((m) => archivadas().includes(m.id));
+  view.innerHTML = `
+    ${activas().map((m) => fila(m, false)).join('') || '<div class="empty">No hay materias activas.</div>'}
+    <a class="btn block" href="#/materia">${I.plus} Nueva materia, tema propio o tesis</a>
+    ${arch.length ? `<span class="kicker" style="margin-top:8px">Archivadas</span>${arch.map((m) => fila(m, true)).join('')}<p class="small muted" style="line-height:1.5">Las archivadas no aparecen en Hoy, Temario ni en los repasos. Tu avance queda guardado por si la retomás.</p>` : ''}`;
+};
+
+function temasVacios(m) {
+  return temasDe(m).filter((t) => !(t.bloques || []).length && !(state.extra[t.id] || []).length);
+}
+
+let genTodoEstado = '';
+async function generarContenidoTema(id, onWait) {
+  const ref = TEMAS.get(id);
+  const t = ref.tema;
+  const auto = ref.materia.tipo === 'autodidacta';
+  const ctx = ref.materia.unidades.map((u) => `${u.num}. ${u.nombre}: ${u.temas.map((x) => x.nombre).join('; ')}`).join('\n');
+  const r = await G.generate(state.settings, { json: true, temperature: 0.4, onWait, parts: [{ text: `${auto ? `Estoy aprendiendo por mi cuenta: "${ref.materia.nombre}". ${ref.materia.objetivo ? 'Mi objetivo: ' + ref.materia.objetivo + '. ' : ''}${ref.materia.nivel ? 'Mi nivel: ' + ref.materia.nivel + '.' : ''}` : `Materia universitaria: "${ref.materia.nombre}".`}
+Temario completo, para contexto:
+${ctx}
+
+Prepará el tema "${t.nombre}" (unidad ${ref.unidad.num}: ${ref.unidad.nombre}).
+Devolvé SOLO JSON: {"md": "resumen en markdown simple: primero la idea central en dos o tres oraciones, después los conceptos clave con definiciones, para qué sirve en la práctica y un ejemplo concreto. Entre 250 y 450 palabras.", "tarjetas": [{"f": "pregunta corta", "b": "respuesta"}], "quiz": [{"q": "pregunta", "ops": ["A","B","C","D"], "ok": 0, "exp": "por qué"}], "oral": [{"q": "pregunta para explicar en voz alta", "guia": ["punto clave"]}]}
+Entre 3 y 5 tarjetas, 2 o 3 de quiz y 1 o 2 de oral. Español rioplatense, sin relleno. Si no estás seguro de un dato, no lo pongas.` }] });
+  const bid = 'g' + Date.now().toString(36);
+  (state.extra[id] = state.extra[id] || []).push({ id: bid, temaId: id, src: 'ia', titulo: 'Primer resumen', md: r.md || '', fecha: Date.now() });
+  const x = state.extraItems[id] = state.extraItems[id] || { tarjetas: [], quiz: [], oral: [] };
+  (r.tarjetas || []).forEach((c, i) => x.tarjetas.push({ f: c.f, b: c.b, id: `${id}:${bid}t${i}` }));
+  (r.quiz || []).forEach((c, i) => { if (Array.isArray(c.ops) && c.ops.length >= 2) x.quiz.push({ q: c.q, ops: c.ops, ok: +c.ok || 0, exp: c.exp || '', id: `${id}:${bid}q${i}` }); });
+  (r.oral || []).forEach((c, i) => x.oral.push({ q: c.q, guia: c.guia || [], id: `${id}:${bid}o${i}` }));
+  save('extra'); save('extraItems');
+}
+
+async function generarTodo() {
+  const m = materiaActual();
+  const lista = temasVacios(m);
+  const set = (t) => { genTodoEstado = t; const o = $('#gen-todo-out'); if (o) o.textContent = t; };
+  for (let i = 0; i < lista.length; i++) {
+    set(`Generando ${i + 1} de ${lista.length}: ${lista[i].nombre}...`);
+    try { await generarContenidoTema(lista[i].id, (sec, prov) => set(prov ? `Probando con ${prov}...` : `Límite gratuito: reintento en ${sec} s...`)); }
+    catch (e) { set('Se cortó: ' + e.message + '. Podés volver a tocar Generar para seguir.'); return; }
+  }
+  genTodoEstado = '';
+  toast('Contenido generado');
+  if (location.hash.startsWith('#/temario')) route();
+}
+
+const PROMPT_AUTO = (tema, objetivo, nivel, horas) => `Quiero aprender por mi cuenta: "${tema}".
+${objetivo ? `Para qué: ${objetivo}.` : ''} Nivel actual: ${nivel}. Tiempo disponible: ${horas || 'unas 4'} horas por semana.
+Armá un temario de aprendizaje progresivo, de lo básico a lo aplicado. Primero una unidad de panorama general (el "producto mínimo" del tema: lo esencial para entender de qué se trata), después unidades que profundizan, y al final una unidad de práctica o proyecto.
+Devolvé SOLO JSON: {"nombre": "nombre corto del tema", "unidades": [{"nombre": "...", "temas": ["tema concreto 1", "tema concreto 2"]}]}
+Entre 3 y 7 unidades, de 3 a 7 temas cada una. Español rioplatense.`;
 
 // ---------- Sprints (estudio ágil) ----------
 function sprintActivo(m) {
@@ -1410,6 +1505,31 @@ document.addEventListener('click', async (ev) => {
     case 'aceptar-material': aceptarMaterial(); break;
     case 'nm-ia': crearMateria(true); break;
     case 'go': location.hash = el.dataset.href; break;
+    case 'materia-go': state.settings.materia = el.dataset.id; save('settings'); session = null; if (location.hash.startsWith('#/materias')) location.hash = '#/hoy'; else route(); break;
+    case 'archive': { const a = archivadas(); a.push(el.dataset.id); state.settings.archivadas = a; if (state.settings.materia === el.dataset.id) state.settings.materia = activas()[0]?.id; save('settings'); toast('Materia archivada'); route(); break; }
+    case 'unarchive': state.settings.archivadas = archivadas().filter((x) => x !== el.dataset.id); save('settings'); toast('Materia reactivada'); route(); break;
+    case 'del-materia': if (confirm('¿Borrar esta materia y su contenido? Tu avance en ella se pierde.')) { const l = ((await kv.get('materias')) || []).filter((x) => x.id !== el.dataset.id); await kv.set('materias', l); state.tomb[el.dataset.id] = Date.now(); save('tomb'); if (state.settings.materia === el.dataset.id) state.settings.materia = ''; save('settings'); await loadContent(); route(); } break;
+    case 'gen-tema': { const out = $('#gen-out'); out.textContent = 'Generando...'; try { await generarContenidoTema(el.dataset.id, (sec, prov) => { out.textContent = prov ? `Probando con ${prov}...` : `Límite gratuito: reintento en ${sec} s...`; }); route(); } catch (e) { out.textContent = e.message; } break; }
+    case 'gen-todo': generarTodo(); break;
+    case 'au-copy': copiar(PROMPT_AUTO($('#au-t').value.trim(), $('#au-o').value.trim(), $('#au-n').value, $('#au-h').value)); break;
+    case 'au-ia': case 'au-manual': {
+      const tema = $('#au-t').value.trim(); if (!tema) { toast('Escribí qué querés aprender.'); break; }
+      const out = $('#nm-out');
+      try {
+        let r;
+        if (act === 'au-manual') r = G.parseJSON($('#au-json').value);
+        else { out.innerHTML = `<div class="card row small"><span class="spinner"></span><span>Armando el temario...</span></div>`; r = await G.generate(state.settings, { json: true, parts: [{ text: PROMPT_AUTO(tema, $('#au-o').value.trim(), $('#au-n').value, $('#au-h').value) }] }); }
+        const id = 'm' + Date.now().toString(36);
+        const romanos = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X'];
+        const mat = { id, nombre: r.nombre || tema, propia: true, tipo: 'autodidacta', objetivo: $('#au-o').value.trim(), nivel: $('#au-n').value, examen: { tipo: 'meta', fecha: $('#au-f').value }, t: Date.now(),
+          unidades: (r.unidades || []).map((u, i) => ({ id: `${id}-u${i + 1}`, num: romanos[i] || String(i + 1), nombre: u.nombre, temas: (u.temas || []).map((x, j) => ({ id: `${id}-u${i + 1}-t${j + 1}`, nombre: typeof x === 'string' ? x : x.nombre, bloques: [], tarjetas: [], quiz: [], oral: [] })) })) };
+        if (!mat.unidades.length) throw new Error('La respuesta no trajo unidades.');
+        await guardarMateria(mat);
+        toast('Temario armado. Generá el contenido desde el Temario.');
+        location.hash = '#/temario';
+      } catch (e) { out.innerHTML = `<div class="card small" style="color:#9A1B1B">${esc(e.message)}</div>`; }
+      break;
+    }
     case 'te-ia': crearTesis(); break;
     case 'te-copy': copiar(PROMPT_TESIS($('#te-n').value.trim(), +($('#te-min').value || 20))); break;
     case 'te-manual': { const v = $('#te-json').value.trim(); if (!v) { toast('Pegá la respuesta primero.'); break; } crearTesis(v); break; }

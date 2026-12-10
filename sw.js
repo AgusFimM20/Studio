@@ -1,5 +1,5 @@
 // Service worker: guarda la app y el contenido para usarla sin conexión.
-const VERSION = '0.3.1';
+const VERSION = '0.4.0';
 const CACHE = 'studio-' + VERSION;
 const FILES = [
   './', './index.html', './manifest.webmanifest', './css/app.css',
