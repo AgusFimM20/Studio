@@ -8,7 +8,7 @@ import * as player from './player.js';
 import * as sync from './sync.js';
 import { DIAGRAMS, renderDiagram } from './diagrams.js';
 
-export const VERSION = '0.4.0';
+export const VERSION = '0.4.1';
 const $ = (sel, el = document) => el.querySelector(sel);
 const view = $('#view');
 

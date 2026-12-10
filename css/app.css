@@ -133,6 +133,7 @@ svg{flex-shrink:0}
 .check input{width:22px;height:22px;margin:1px 0 0;accent-color:var(--ok);flex-shrink:0}
 
 textarea,input[type=text],input[type=password],input[type=date],select{width:100%;border:1px solid var(--line2);border-radius:12px;background:var(--card);padding:12px;font-size:16px}
+input[type=date]{-webkit-appearance:none;appearance:none;min-width:0;max-width:100%;display:block;min-height:46px;text-align:left}
 textarea{min-height:120px;resize:vertical;line-height:1.5}
 label.lbl{font-size:13px;font-weight:600;color:var(--muted)}
 
