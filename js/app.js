@@ -6,8 +6,9 @@ import * as tts from './tts.js';
 import * as G from './gemini.js';
 import * as player from './player.js';
 import * as sync from './sync.js';
+import { DIAGRAMS, renderDiagram } from './diagrams.js';
 
-export const VERSION = '0.3.0';
+export const VERSION = '0.3.1';
 const $ = (sel, el = document) => el.querySelector(sel);
 const view = $('#view');
 
@@ -209,7 +210,7 @@ function renderTop() {
 
 function renderNav(route) {
   const base = route.split('/')[0];
-  const map = { tema: 'temario', quiz: 'practicar', repaso: 'practicar', oral: 'practicar', feynman: 'practicar', ensayo: 'temario', sprint: 'hoy', cargar: 'mas', ajustes: 'mas', materia: 'mas' };
+  const map = { graficos: 'practicar', tema: 'temario', quiz: 'practicar', repaso: 'practicar', oral: 'practicar', feynman: 'practicar', ensayo: 'temario', sprint: 'hoy', cargar: 'mas', ajustes: 'mas', materia: 'mas' };
   const cur = map[base] || base;
   $('#tabbar').innerHTML = TABS.map((t) => `<a href="#/${t.r}" class="${cur === t.r ? 'on' : ''}">${t.i}${t.n}</a>`).join('');
   $('#sidebar').innerHTML = `<span class="brand">Studio</span>
@@ -365,6 +366,7 @@ ROUTES.tema = (id) => {
 };
 
 function bloque(b) {
+  if (b.src === 'grafico') return renderDiagram(b.id);
   if (b.src === 'ia') return `<section class="ia"><span class="ia-h">${I.sparkle.replace('width="22" height="22"', 'width="14" height="14"')} Completado por IA · verificar con la bibliografía</span><div class="prose">${md(b.md)}</div></section>`;
   return `<div class="col" style="gap:6px">${b.titulo ? `<span class="src">${esc(b.titulo)}</span>` : ''}<div class="prose">${md(b.md)}</div></div>`;
 }
@@ -383,6 +385,7 @@ ROUTES.practicar = () => {
     <a class="card row" href="#/oral/final"><span class="playbtn">${I.clock}</span><span class="col grow" style="gap:2px"><b>Simulacro de final oral</b><span class="small muted">6 preguntas de todas las unidades, con cronómetro</span></span></a>
     <a class="card row" href="#/oral/practica"><span class="playbtn">${I.q}</span><span class="col grow" style="gap:2px"><b>Práctica de oral</b><span class="small muted">Preguntas sueltas con puntos clave</span></span></a>
     <a class="card row" href="#/feynman"><span class="playbtn">${I.mic}</span><span class="col grow" style="gap:2px"><b>Explicalo vos</b><span class="small muted">Explicás un tema y ves qué te faltó</span></span></a>
+    <a class="card row" href="#/graficos"><span class="playbtn">${I.book}</span><span class="col grow" style="gap:2px"><b>Matrices y modelos</b><span class="small muted">Todos los gráficos con para qué se usa cada uno</span></span></a>
     <section class="col" style="gap:8px"><span class="kicker">Por unidad</span>
       ${(m?.unidades || []).map((u) => `<div class="card row" style="padding:12px 14px"><span class="grow" style="font-weight:600">${esc(u.num)} · ${esc(u.nombre)}</span><a class="btn ghost sm" href="#/quiz/unidad/${u.id}">Quiz</a><a class="btn ghost sm" href="#/oral/unidad/${u.id}">Oral</a></div>`).join('')}
     </section>`;
@@ -577,7 +580,7 @@ function segmentosTema(id, conPausas) {
   if (!ref) return [];
   const t = ref.tema;
   const segs = [{ text: `${t.nombre}.`, kind: 'titulo', pause: 0.6 }];
-  for (const b of t.bloques || []) segs.push({ text: plain(b.md), kind: b.src === 'ia' ? 'ia' : 'texto', pause: 0.4 });
+  for (const b of t.bloques || []) segs.push({ text: b.src === 'grafico' ? (DIAGRAMS[b.id] ? `${DIAGRAMS[b.id].titulo}. ${DIAGRAMS[b.id].uso}` : '') : plain(b.md), kind: b.src === 'ia' ? 'ia' : 'texto', pause: 0.4 });
   for (const b of state.extra[id] || []) segs.push({ text: plain(b.md), kind: 'texto', pause: 0.4 });
   if (conPausas) {
     for (const o of items(id).oral.slice(0, 2)) {
@@ -624,7 +627,7 @@ async function generarAudio(id) {
   const ref = TEMAS.get(id);
   const t = ref.tema;
   const charla = state.settings.audioEstilo === 'charla';
-  const base = [...(t.bloques || []), ...(state.extra[id] || [])].map((b) => b.md).join('\n\n');
+  const base = [...(t.bloques || []), ...(state.extra[id] || [])].map((b) => b.src === 'grafico' ? (DIAGRAMS[b.id] ? `Gráfico: ${DIAGRAMS[b.id].titulo}. ${DIAGRAMS[b.id].uso}` : '') : b.md).join('\n\n');
   const orales = items(id).oral.slice(0, 2).map((o) => `Pregunta: ${o.q} Puntos clave: ${(o.guia || []).join('; ')}`).join('\n');
   const setJob = (txt) => { audioJobs.set(id, txt); refreshEscuchar(); };
   try {
@@ -753,6 +756,12 @@ player.onChange(() => { clearTimeout(renderPlayer._t); renderPlayer._t = setTime
 ROUTES.mas = () => {
   top = { kicker: `Studio v${VERSION}`, title: 'Más' };
   view.innerHTML = `
+    <section class="card col" style="gap:10px">
+      <b>Abrir en la computadora</b>
+      <p class="small muted" style="line-height:1.5">Copiá este link y abrilo en Chrome, Edge o Safari de la compu. Para pasar tu avance usá Respaldo o la sincronización.</p>
+      <input type="text" readonly value="${esc(appURL())}" data-act="sel" aria-label="Link de la app">
+      <div class="btnrow"><button class="btn sm" data-act="copy-link">Copiar link</button><button class="btn ghost sm" data-act="share-link">Compartir</button></div>
+    </section>
     <a class="card row" href="#/cargar"><span class="playbtn">${I.upload}</span><span class="col grow" style="gap:2px"><b>Cargar material</b><span class="small muted">Apuntes, PDF, Word, fotos, clases grabadas</span></span></a>
     <a class="card row" href="#/materia"><span class="playbtn">${I.book}</span><span class="col grow" style="gap:2px"><b>Nueva materia</b><span class="small muted">Pegá el temario y la IA lo ordena</span></span></a>
     <a class="card row" href="#/materia/tesis"><span class="playbtn">${I.mic}</span><span class="col grow" style="gap:2px"><b>Defensa de tesis</b><span class="small muted">Subí la tesis: preguntas del tribunal, puntos débiles y guion</span></span></a>
@@ -1058,7 +1067,7 @@ async function iaTema(id, modo) {
   const out = $('#ia-out');
   const ref = TEMAS.get(id);
   const t = ref.tema;
-  const base = (t.bloques || []).map((b) => b.md).join('\n\n') + '\n\n' + (state.extra[id] || []).map((b) => b.md).join('\n\n');
+  const base = (t.bloques || []).map((b) => b.md || (DIAGRAMS[b.id] ? DIAGRAMS[b.id].titulo + ': ' + DIAGRAMS[b.id].uso : '')).join('\n\n') + '\n\n' + (state.extra[id] || []).map((b) => b.md).join('\n\n');
   out.innerHTML = `<div class="row small muted"><span class="spinner"></span><span>Pensando...</span></div>`;
   const pedidos = {
     profundizar: 'Explicá este tema de forma más clara y profunda que el resumen: la idea central, cómo se conecta con otros temas de la materia y los errores típicos al explicarlo en un oral. Markdown simple, máximo 350 palabras.',
@@ -1105,7 +1114,7 @@ async function iaFeynman(id) {
   const out = $('#ia-out');
   if (!txt) { toast('Primero escribí o dictá tu explicación.'); return; }
   const t = TEMAS.get(id).tema;
-  const base = (t.bloques || []).map((b) => b.md).join('\n\n');
+  const base = (t.bloques || []).map((b) => b.md || (DIAGRAMS[b.id] ? DIAGRAMS[b.id].titulo + ': ' + DIAGRAMS[b.id].uso : '')).join('\n\n');
   out.innerHTML = `<div class="row small muted"><span class="spinner"></span><span>Leyendo tu explicación...</span></div>`;
   try {
     const r = await G.generate(state.settings, { parts: [{ text: `Un alumno explicó el tema "${t.nombre}" con sus palabras (método Feynman). Material de referencia:\n${base}\n\nExplicación del alumno:\n${txt}\n\nDecile en markdown breve: qué entendió bien, qué conceptos faltaron, si hay errores, y una pregunta para que piense lo que no terminó de entender. En español rioplatense, directo.` }] });
@@ -1115,6 +1124,16 @@ async function iaFeynman(id) {
   } catch (e) { out.innerHTML = `<div class="small" style="color:#9A1B1B">${esc(e.message)}</div>`; }
 }
 
+
+function appURL() { return location.origin + location.pathname.replace(/index\.html$/, ''); }
+
+// ---------- Galería de matrices y modelos ----------
+ROUTES.graficos = () => {
+  top = { kicker: 'Para repasar mirando', title: 'Matrices y modelos', back: '#/practicar' };
+  const donde = {};
+  for (const [id, ref] of TEMAS) for (const b of ref.tema.bloques || []) if (b.src === 'grafico' && !donde[b.id]) donde[b.id] = id;
+  view.innerHTML = Object.keys(DIAGRAMS).filter((k) => donde[k]).map((k) => `<section class="card col" style="gap:8px">${renderDiagram(k)}<a class="btn ghost sm" style="white-space:normal;height:auto;min-height:40px;padding:8px 14px;text-align:center" href="#/tema/${donde[k]}">Ver el tema: ${esc(TEMAS.get(donde[k]).tema.nombre)}</a></section>`).join('');
+};
 
 // ---------- Sprints (estudio ágil) ----------
 function sprintActivo(m) {
@@ -1214,7 +1233,7 @@ ROUTES.ensayo = (id) => {
     </section>
     ${secciones.length ? `<div class="card" style="padding:4px 16px">${secciones.map((sec, k) => `<div class="check" style="cursor:default"><span style="width:24px;font-weight:700;color:${k < s.marks.length ? 'var(--ok)' : k === s.marks.length ? 'var(--accent)' : 'var(--muted)'}">${k + 1}</span><span class="grow">${esc(sec)}</span><span class="small muted">${s.marks[k] ? Math.floor(s.marks[k] / 60) + ':' + String(Math.floor(s.marks[k] % 60)).padStart(2, '0') : ''}</span></div>`).join('')}</div>` : ''}
     <button class="btn ghost sm" data-act="en-reset">Reiniciar</button>
-    <article class="prose">${md((t.bloques || []).map((b) => b.md).join('\n\n'))}</article>`;
+    <article class="prose">${md((t.bloques || []).map((b) => b.md || (DIAGRAMS[b.id] ? DIAGRAMS[b.id].titulo + ': ' + DIAGRAMS[b.id].uso : '')).join('\n\n'))}</article>`;
   const clock = $('#en-clock'), rest = $('#en-rest');
   const tick = () => {
     if (!clock.isConnected) return;
@@ -1397,6 +1416,9 @@ document.addEventListener('click', async (ev) => {
     case 'mat-copy': copiar(promptMaterial(MATERIAS.find((x) => x.id === $('#mat-materia').value), $('#mat-nota').value.trim())); break;
     case 'mat-manual': { const v = $('#mat-json').value.trim(); if (!v) { toast('Pegá la respuesta primero.'); break; } try { const m2 = MATERIAS.find((x) => x.id === $('#mat-materia').value); mostrarResultado(m2, G.parseJSON(v), 'otra IA', ''); } catch (e) { toast('No pude leer esa respuesta. Copiala completa.'); } break; }
     case 'copy-sql': copiar(sync.SQL); break;
+    case 'copy-link': try { await navigator.clipboard.writeText(appURL()); toast('Link copiado'); } catch (e) { const i = $('[data-act="sel"]'); i.select(); document.execCommand('copy'); toast('Link copiado'); } break;
+    case 'share-link': if (navigator.share) { try { await navigator.share({ title: 'Studio', url: appURL() }); } catch (e) {} } else { navigator.clipboard.writeText(appURL()).then(() => toast('Link copiado')); } break;
+    case 'sel': el.select(); break;
     case 'sb-login': {
       const out = $('#sb-out'); out.textContent = 'Entrando...';
       try {
