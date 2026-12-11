@@ -8,7 +8,7 @@ import * as player from './player.js';
 import * as sync from './sync.js';
 import { DIAGRAMS, renderDiagram } from './diagrams.js';
 
-export const VERSION = '0.5.2';
+export const VERSION = '0.5.3';
 const $ = (sel, el = document) => el.querySelector(sel);
 const view = $('#view');
 
@@ -326,6 +326,7 @@ ROUTES.temario = () => {
       <b>Recorrido completo</b>
       <span class="small muted" style="line-height:1.5">Leés cada unidad tema por tema con la flecha. Al terminar cada unidad, test${parciales(m).length ? '; al cerrar cada parcial, test del parcial' : ''}; al final, test de todo el programa.</span>
       <div class="btnrow"><a class="btn sm" href="#/leer/${(ultimaLectura(m) || {}).u || m.unidades[0].id}/${(ultimaLectura(m) || {}).i || 0}">${ultimaLectura(m) ? 'Seguir donde quedé' : 'Empezar por la Unidad ' + m.unidades[0].num}</a>${parciales(m).map((p, k) => `<a class="btn ghost sm" href="#/quiz/parcial/${k}">Test ${esc(p.nombre.toLowerCase())}</a>`).join('')}<a class="btn ghost sm" href="#/quiz/total">Test final (I a V)</a><a class="btn ghost sm" href="#/resumen">${I.book} Apuntes completos</a></div>
+      <button class="btn ghost sm" data-act="renovar" data-modo="total" data-id="">${I.sparkle} Cambiar las preguntas de todos los tests</button><span class="small" id="renovar-out" style="color:var(--accent)">${esc(renovarEstado)}</span>
     </section>
     <div class="filters">${F.map(([k, n]) => `<button class="fbtn ${filtro === k ? 'on' : ''}" data-act="filtro" data-v="${k}">${n}</button>`).join('')}</div>
     ${m.unidades.map((u) => {
@@ -477,18 +478,22 @@ ROUTES.quiz = (modo, id) => {
     if (modo === 'parcial') { const pa = parciales(m)[+id]; temas = m.unidades.filter((u) => pa && pa.unidades.includes(u.id)).flatMap((u) => u.temas); }
     for (const t of temas) for (const q of items(t.id).quiz) pool.push({ ...q, temaId: t.id });
     const n = modo === 'tema' ? pool.length : modo === 'unidad' ? Math.min(15, pool.length) : modo === 'parcial' ? Math.min(20, pool.length) : modo === 'total' ? Math.min(30, pool.length) : 5;
-    const list = modo === 'tema' ? shuffle(pool) : weightedPick(pool, n, (q) => {
+    const list = modo === 'tema' ? shuffle(pool).sort((a, b) => vecesVista(a.id) - vecesVista(b.id)) : weightedPick(pool, n, (q) => {
       const last = state.history.filter((h) => h.itemId === q.id).slice(-1)[0];
-      return (last ? (last.ok ? 0.4 : 2.5) : 1.5) * (1 + prioridad(TEMAS.get(q.temaId).tema) / 3);
+      return (last ? (last.ok ? 0.25 : 2.5) : 3) * (1 + prioridad(TEMAS.get(q.temaId).tema) / 3);
     });
     // En los tests de unidad, parcial o total: al menos una pregunta por tema, después ponderado.
     let lista = list;
     if (modo === 'unidad' || modo === 'parcial' || modo === 'total') {
       const base = [];
-      for (const t of temas) { const qs = pool.filter((q) => q.temaId === t.id); if (qs.length) base.push(qs[Math.floor(Math.random() * qs.length)]); }
+      for (const t of temas) {
+        const qs = shuffle(pool.filter((q) => q.temaId === t.id)).sort((a, b) => vecesVista(a.id) - vecesVista(b.id));
+        if (qs.length) base.push(qs[0]);
+      }
       const resto = list.filter((q) => !base.includes(q));
       lista = shuffle([...base, ...resto].slice(0, Math.max(n, base.length)));
     }
+    lista = lista.map((q) => { const ord = shuffle(q.ops.map((_, k) => k)); return { ...q, ops: ord.map((k) => q.ops[k]), ok: ord.indexOf(q.ok) }; });
     session = { kind: 'quiz', key: location.hash, modo, id, list: lista, i: 0, picked: null, ok: 0, fallos: [], back: modo === 'tema' ? `#/tema/${id}` : modo === 'unidad' || modo === 'parcial' || modo === 'total' ? '#/temario' : '#/practicar' };
   }
   const s = session;
@@ -501,6 +506,7 @@ ROUTES.quiz = (modo, id) => {
     view.innerHTML = `<div class="card col" style="gap:12px;text-align:center;padding:28px"><span class="kicker">Resultado</span><span class="timer">${s.ok}/${s.list.length}</span><p class="muted">${pct >= 80 ? 'Muy bien.' : 'Los temas que fallaste suben en la lista de "Para hoy".'}</p></div>
     ${fallados.length ? `<section class="col" style="gap:8px"><span class="kicker">Releé estos antes de seguir</span><div class="card" style="padding:4px 0">${fallados.map((t) => `<a class="topic" href="#/tema/${t.id}" style="border-top:none">${iconoTema(t)}<span class="tn">${esc(t.nombre)}</span></a>`).join('')}</div></section>` : ''}
     ${siguientePaso(m, modo, id)}
+    ${modo !== 'rapido' ? `<section class="card col" style="gap:8px"><b>¿Ya te sabés estas preguntas de memoria?</b><span class="small muted" style="line-height:1.5">La IA escribe preguntas nuevas para estos temas, con otros enfoques: casos, para qué se usa, comparaciones. Los próximos tests usan primero las que nunca respondiste.</span><button class="btn sm" data-act="renovar" data-modo="${modo}" data-id="${esc(id || '')}">${I.sparkle} Cambiar las preguntas</button><span class="small" id="renovar-out" style="color:var(--accent)">${esc(renovarEstado)}</span></section>` : ''}
     <div class="btnrow"><a class="btn ghost" href="${s.back}">Volver</a><button class="btn ghost" data-act="again">Repetir el test</button></div>`;
     return;
   }
@@ -1199,6 +1205,47 @@ ROUTES.graficos = () => {
   view.innerHTML = Object.keys(DIAGRAMS).filter((k) => donde[k]).map((k) => `<section class="card col" style="gap:8px">${renderDiagram(k)}<a class="btn ghost sm" style="white-space:normal;height:auto;min-height:40px;padding:8px 14px;text-align:center" href="#/tema/${donde[k]}">Ver el tema: ${esc(TEMAS.get(donde[k]).tema.nombre)}</a></section>`).join('');
 };
 
+// ---------- Preguntas nuevas ----------
+function vecesVista(itemId) { let n = 0; for (const h of state.history) if (h.itemId === itemId) n++; return n; }
+
+let renovarEstado = '';
+function temasPorModo(m, modo, id) {
+  if (modo === 'tema') return [TEMAS.get(id)?.tema].filter(Boolean);
+  if (modo === 'unidad') return (m.unidades.find((u) => u.id === id)?.temas) || [];
+  if (modo === 'parcial') { const pa = parciales(m)[+id]; return m.unidades.filter((u) => pa && pa.unidades.includes(u.id)).flatMap((u) => u.temas); }
+  return temasDe(m);
+}
+
+async function renovarPreguntas(temas) {
+  const set = (t) => { renovarEstado = t; const o = $('#renovar-out'); if (o) o.textContent = t; };
+  let hechas = 0;
+  for (let i = 0; i < temas.length; i++) {
+    const t = temas[i];
+    const ref = TEMAS.get(t.id);
+    set(`Escribiendo preguntas nuevas: ${i + 1} de ${temas.length} (${t.nombre})...`);
+    const base = [...(t.bloques || []), ...(state.extra[t.id] || [])].map((b) => b.md || (DIAGRAMS[b.id] ? DIAGRAMS[b.id].titulo + ': ' + DIAGRAMS[b.id].uso : '')).join('\n\n');
+    const viejas = items(t.id).quiz.map((q) => '- ' + q.q).join('\n');
+    try {
+      const r = await G.generate(state.settings, { json: true, temperature: 0.8, onWait: (sec, prov) => set(prov ? `Probando con ${prov}...` : `Límite gratuito: reintento en ${sec} s...`), parts: [{ text: `Materia: ${ref.materia.nombre}. Tema: ${t.nombre}.
+Contenido del tema:
+${base}
+
+Preguntas que el alumno ya conoce (NO las repitas ni las reformules apenas):
+${viejas}
+
+Escribí 4 preguntas de opción múltiple NUEVAS que obliguen a entender, no a recordar: un caso o situación concreta para aplicar el concepto, para qué se usa una herramienta, una comparación entre conceptos, o cuál afirmación es incorrecta. Las opciones incorrectas tienen que ser creíbles. Basate solo en el contenido.
+Devolvé SOLO JSON: {"quiz":[{"q":"","ops":["","","",""],"ok":0,"exp":"por qué es correcta"}]}. Español rioplatense.` }] });
+      const x = state.extraItems[t.id] = state.extraItems[t.id] || { tarjetas: [], quiz: [], oral: [] };
+      const stamp = Date.now().toString(36);
+      (r.quiz || []).forEach((c, k) => { if (Array.isArray(c.ops) && c.ops.length >= 2) { x.quiz.push({ q: c.q, ops: c.ops, ok: +c.ok || 0, exp: c.exp || '', id: `${t.id}:r${stamp}q${k}` }); hechas++; } });
+      save('extraItems');
+    } catch (e) { set(`Se cortó en "${t.nombre}": ${e.message}. Lo ya generado quedó guardado; tocá de nuevo para seguir.`); return; }
+  }
+  set('');
+  toast(`${hechas} preguntas nuevas. Repetí el test.`);
+  if (session && session.kind === 'quiz') { session = null; route(); }
+}
+
 // ---------- Recorrido de lectura por unidad ----------
 function ultimaLectura(m) {
   const l = (state.settings.lectura || {})[m.id];
@@ -1624,6 +1671,12 @@ document.addEventListener('click', async (ev) => {
     case 'aceptar-material': aceptarMaterial(); break;
     case 'nm-ia': crearMateria(true); break;
     case 'go': location.hash = el.dataset.href; break;
+    case 'renovar': {
+      if (!state.settings.geminiKey && !state.settings.groqKey && !state.settings.openrouterKey) { toast('Hace falta la clave de Gemini (Más › Ajustes).'); break; }
+      if (!navigator.onLine) { toast('Necesitás internet para generar preguntas nuevas.'); break; }
+      renovarPreguntas(temasPorModo(materiaActual(), el.dataset.modo, el.dataset.id));
+      break;
+    }
     case 'res-pdf': window.print(); break;
     case 'res-file': {
       const m2 = materiaActual();
