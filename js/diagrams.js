@@ -334,6 +334,27 @@ export const DIAGRAMS = {
     },
   },
 
+  canvas: {
+    titulo: 'Modelo Canvas (9 bloques)',
+    uso: 'Para qué se usa: describir, diseñar o comparar un modelo de negocio en una sola hoja. Se empieza por los segmentos de clientes.',
+    svg: () => {
+      let b = '';
+      const c = (x, y, w, h, t, n, f, tc) => { const L = t.split('\n').length; const ty = y + h / 2 - (L * 12 + 12) / 2 + 10; return R(x, y, w, h, f, 'none', 6) + T(x + w / 2, ty, t, { size: 9, w: 700, fill: tc }) + T(x + w / 2, ty + L * 12 + 2, n, { size: 8, w: 600, fill: tc === '#FFFFFF' ? '#D5D9E0' : C.muted }); };
+      const W = 68, G = 3;
+      b += c(4, 4, W, 150, 'Socios\nclave', '8', C.soft, C.ink);
+      b += c(4 + W + G, 4, W, 73, 'Actividades\nclave', '7', C.soft, C.ink);
+      b += c(4 + W + G, 81, W, 73, 'Recursos\nclave', '6', C.soft, C.ink);
+      b += c(4 + 2 * (W + G), 4, W, 150, 'Propuesta\nde valor', '2', C.dark, '#FFFFFF');
+      b += c(4 + 3 * (W + G), 4, W, 73, 'Relación\ncon clientes', '4', C.blueS, C.blueI);
+      b += c(4 + 3 * (W + G), 81, W, 73, 'Canales', '3', C.blueS, C.blueI);
+      b += c(4 + 4 * (W + G), 4, W, 150, 'Segmentos\nde clientes', '1 · inicio', C.greenS, C.green);
+      b += c(4, 158, 2.5 * W + 2 * G, 46, 'Estructura de costos', '9', C.amberS, C.amber);
+      b += c(4 + 2.5 * W + 3 * G, 158, 2.5 * W + G, 46, 'Fuentes de ingresos', '5', C.greenS, C.green);
+      b += T(90, 222, 'Eficiencia y operación', { size: 9, w: 600, fill: C.muted }) + T(290, 222, 'Valor y mercado', { size: 9, w: 600, fill: C.muted });
+      return svg(366, 230, b, 'Modelo Canvas');
+    },
+  },
+
   bsc: {
     titulo: 'Balanced Scorecard (Kaplan y Norton)',
     uso: 'Para qué se usa: traducir la estrategia en objetivos e indicadores equilibrados y controlar si se avanza, viendo la cadena causa y efecto.',
