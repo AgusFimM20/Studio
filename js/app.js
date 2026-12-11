@@ -8,7 +8,7 @@ import * as player from './player.js';
 import * as sync from './sync.js';
 import { DIAGRAMS, renderDiagram } from './diagrams.js';
 
-export const VERSION = '0.6.6';
+export const VERSION = '0.6.7';
 const $ = (sel, el = document) => el.querySelector(sel);
 const view = $('#view');
 
@@ -205,6 +205,7 @@ let top = { kicker: '', title: '', back: null };
 function renderTop() {
   const online = navigator.onLine;
   const actions = `<div class="t-right">
+      <a class="iconbtn" href="#/buscar" aria-label="Buscar temas y palabras">${I.search}</a>
       <span class="chip ${online ? 'ok' : 'off'}">${online ? 'Offline listo' : 'Sin conexión'}</span>
       <button class="iconbtn" data-act="update" aria-label="${updateReady ? 'Actualizar: hay una versión nueva' : 'Buscar actualización'}">${I.refresh}${updateReady ? '<span class="dot"></span>' : ''}</button>
     </div>`;
@@ -221,7 +222,7 @@ function renderTop() {
 
 function renderNav(route) {
   const base = route.split('/')[0];
-  const map = { escrito: 'practicar', rapido: 'practicar', resumen: 'temario', leer: 'temario', materias: 'mas', graficos: 'practicar', tema: 'temario', quiz: 'practicar', repaso: 'practicar', oral: 'practicar', feynman: 'practicar', ensayo: 'temario', sprint: 'hoy', cargar: 'mas', ajustes: 'mas', materia: 'mas' };
+  const map = { buscar: 'temario', escrito: 'practicar', rapido: 'practicar', resumen: 'temario', leer: 'temario', materias: 'mas', graficos: 'practicar', tema: 'temario', quiz: 'practicar', repaso: 'practicar', oral: 'practicar', feynman: 'practicar', ensayo: 'temario', sprint: 'hoy', cargar: 'mas', ajustes: 'mas', materia: 'mas' };
   const cur = map[base] || base;
   $('#tabbar').innerHTML = TABS.map((t) => `<a href="#/${t.r}" class="${cur === t.r ? 'on' : ''}">${t.i}${t.n}</a>`).join('');
   $('#sidebar').innerHTML = `<span class="brand">Studio</span>
@@ -251,6 +252,7 @@ async function route() {
   renderNav(hash);
   renderPlayer();
   window.scrollTo(0, 0);
+  if (name === 'tema' && sessionStorage.getItem('resaltar')) { const q = sessionStorage.getItem('resaltar'); sessionStorage.removeItem('resaltar'); resaltarEnVista(q); }
 }
 
 // ---------- Vistas ----------
@@ -1535,6 +1537,78 @@ ROUTES.rapido = (uid, soloIds) => {
       <button class="btn block" data-act="rap-ver">Ver la respuesta</button>`}`;
 };
 
+// ---------- Buscar ----------
+let busq = { q: '', todas: false };
+function textoBuscable(t) {
+  const c = centralDe(t);
+  return [t.nombre, textoTema(t), c ? c.q + ' ' + c.a : '', ...items(t.id).tarjetas.map((x) => x.f + ' ' + x.b)].join('\n');
+}
+function buscar(q, materias) {
+  const nq = normTxt(q).trim();
+  if (nq.length < 2) return [];
+  const terms = nq.split(' ').filter((w) => w.length > 1);
+  const out = [];
+  for (const m of materias) for (const u of m.unidades) for (const t of u.temas) {
+    const plano = plain(textoBuscable(t));
+    const n = normTxt(plano);
+    const nn = normTxt(t.nombre);
+    if (!terms.every((w) => n.includes(w))) continue;
+    let score = terms.reduce((a, w) => a + (nn.includes(w) ? 10 : 0) + Math.min(5, n.split(w).length - 1), 0);
+    if (n.includes(nq)) score += 8;
+    // fragmento alrededor de la primera coincidencia
+    const i = n.indexOf(n.includes(nq) ? nq : terms[0]);
+    const ini = Math.max(0, i - 70);
+    let frag = plano.replace(/\s+/g, ' ').slice(ini, ini + 190);
+    out.push({ t, u, m, score, frag: (ini > 0 ? '…' : '') + frag + '…' });
+  }
+  return out.sort((a, b) => b.score - a.score).slice(0, 40);
+}
+function resaltar(txt, q) {
+  let h = esc(txt);
+  const terms = normTxt(q).trim().split(' ').filter((w) => w.length > 1);
+  const n = txt.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  const marcas = [];
+  for (const w of terms) { let i = n.indexOf(w); while (i >= 0) { marcas.push([i, i + w.length]); i = n.indexOf(w, i + w.length); } }
+  if (!marcas.length) return h;
+  marcas.sort((a, b) => a[0] - b[0]);
+  let res = '', pos = 0;
+  for (const [a, b] of marcas) { if (a < pos) continue; res += esc(txt.slice(pos, a)) + '<mark>' + esc(txt.slice(a, b)) + '</mark>'; pos = b; }
+  return res + esc(txt.slice(pos));
+}
+ROUTES.buscar = () => {
+  top = { kicker: 'Temas y palabras', title: 'Buscar' };
+  view.innerHTML = `
+    <div class="row" style="gap:8px"><input id="bq" type="search" value="${esc(busq.q)}" autocomplete="off" enterkeyhint="search" style="flex:1" aria-label="Buscar"></div>
+    ${MATERIAS.length > 1 ? `<label class="check" style="border:none;padding:0"><input type="checkbox" data-act="bq-todas" ${busq.todas ? 'checked' : ''}><span>Buscar en todas las materias</span></label>` : ''}
+    <div id="bq-res" class="col" style="gap:8px"></div>`;
+  const inp = $('#bq');
+  const pintar = () => {
+    busq.q = inp.value;
+    const r = buscar(busq.q, busq.todas ? MATERIAS : [materiaActual()]);
+    $('#bq-res').innerHTML = busq.q.trim().length < 2 ? '<p class="small muted">Escribí un tema o una palabra: por ejemplo un autor, una matriz o un concepto. Busca en los títulos, los resúmenes, el material de la cátedra, tus agregados y las tarjetas.</p>'
+      : r.length ? `<span class="small muted">${r.length} ${r.length === 1 ? 'tema' : 'temas'}</span>` + r.map((x) => `<a class="card col" href="#/tema/${x.t.id}" data-act="bq-ir" style="gap:4px;padding:12px 14px"><span class="small muted">${busq.todas ? esc(x.m.nombre) + ' · ' : ''}Unidad ${esc(x.u.num)}</span><b style="font-size:15px">${resaltar(x.t.nombre, busq.q)}</b><span class="small" style="color:var(--ink2);line-height:1.45">${resaltar(x.frag, busq.q)}</span></a>`).join('')
+      : '<p class="small muted">No encontré nada. Probá con otra palabra o sin acentos.</p>';
+  };
+  inp.addEventListener('input', pintar);
+  pintar();
+  setTimeout(() => inp.focus(), 50);
+};
+
+// Al abrir un tema desde la búsqueda, se resaltan las palabras buscadas
+function resaltarEnVista(q) {
+  const terms = normTxt(q).trim().split(' ').filter((w) => w.length > 1);
+  if (!terms.length) return;
+  const walker = document.createTreeWalker($('#view'), NodeFilter.SHOW_TEXT, { acceptNode: (n) => n.parentElement.closest('input,textarea,button,svg,mark') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT });
+  const nodos = [];
+  while (walker.nextNode()) nodos.push(walker.currentNode);
+  let primero = null;
+  for (const nodo of nodos) {
+    const html = resaltar(nodo.nodeValue, q);
+    if (html.includes('<mark>')) { const span = document.createElement('span'); span.innerHTML = html; nodo.replaceWith(span); primero = primero || span.querySelector('mark'); }
+  }
+  if (primero) setTimeout(() => primero.scrollIntoView({ block: 'center', behavior: 'smooth' }), 150);
+}
+
 // ---------- Repaso escrito: se chequean las palabras clave ----------
 const normTxt = (x) => ' ' + String(x || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ') + ' ';
 function chequearClaves(txt, claves) {
@@ -2033,6 +2107,7 @@ document.addEventListener('click', async (ev) => {
     case 'aceptar-material': aceptarMaterial(); break;
     case 'nm-ia': crearMateria(true); break;
     case 'go': location.hash = el.dataset.href; break;
+    case 'bq-ir': sessionStorage.setItem('resaltar', busq.q); break;
     case 'esc-corregir': if (session && session.kind === 'escrito') { const tx = ($('#esc-txt').value || '').trim(); if (!tx) { toast('Escribí tu respuesta primero.'); break; } session.txt = tx; const t = TEMAS.get(session.list[session.i]).tema; session.check = chequearClaves(tx, t.claves || []); route(); } break;
     case 'esc-ia': iaEscrito(); break;
     case 'esc-sig': if (session && session.kind === 'escrito') { const id = session.list[session.i]; const ch = session.check || []; const p = ch.length ? ch.filter((x) => x.ok).length / ch.length : 0; const v = p >= 0.75 ? 2 : p >= 0.4 ? 1 : 0; session.res[id] = v; session.pct = session.pct || {}; session.pct[id] = p; record('rapido', id, id + ':escrito', v === 2, v); setEstado(id, 'visto', true); session.i++; session.txt = ''; session.check = null; route(); } break;
@@ -2144,6 +2219,7 @@ document.addEventListener('keydown', (ev) => { if (ev.key === 'Enter' && ev.targ
 document.addEventListener('change', async (ev) => {
   const el = ev.target;
   if (el.dataset.act === 'oral-check' && session) { session.checked[el.dataset.k] = el.checked; return; }
+  if (el.dataset.act === 'bq-todas') { busq.todas = el.checked; ROUTES.buscar(); return; }
   if (el.dataset.act === 'res-marcar') { sessionStorage.setItem('res-marcar', el.checked ? 'si' : 'no'); route(); return; }
   if (el.dataset.act === 'set') { state.settings[el.dataset.k] = el.value.trim(); if (el.dataset.k === 'groqKey') state.settings.groqModel = ''; if (el.dataset.k === 'openrouterKey') state.settings.openrouterModel = ''; save('settings'); toast('Guardado'); return; }
   if (el.id === 'te-file' && el.files[0]) { $('#te-fname').textContent = `${el.files[0].name} · ${(el.files[0].size / 1048576).toFixed(1)} MB`; return; }
