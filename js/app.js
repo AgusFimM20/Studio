@@ -8,7 +8,7 @@ import * as player from './player.js';
 import * as sync from './sync.js';
 import { DIAGRAMS, renderDiagram } from './diagrams.js';
 
-export const VERSION = '0.5.7';
+export const VERSION = '0.5.8';
 const $ = (sel, el = document) => el.querySelector(sel);
 const view = $('#view');
 
@@ -859,7 +859,7 @@ ROUTES.escuchar = () => {
         ${job ? '<span class="spinner"></span>' : a ? `<button class="btn ghost sm" style="height:32px;padding:0 10px;font-size:12px" data-act="del-audio" data-id="${t.id}" aria-label="Borrar audio">Borrar</button>` : puedeGenerar ? `<button class="btn ghost sm" style="height:32px;padding:0 10px;font-size:12px" data-act="gen-audio" data-id="${t.id}">Generar</button>` : ''}
       </div>`; }).join('')}
     </section>`).join('')}
-    <p class="small muted" style="line-height:1.5">Los audios con voz natural ocupan unos 10 MB cada uno, quedan en el teléfono y siguen sonando con la pantalla bloqueada. Estilo y voces en Ajustes.</p>`;
+    <p class="small muted" style="line-height:1.5">Con la voz del iPhone la pantalla queda prendida mientras escuchás, porque el iPhone corta esa voz al bloquearse. Bajá el brillo si querés. Para escuchar con la pantalla apagada, generá los audios con voz natural y usá "Guardar unidad": el archivo suena bloqueado desde Archivos.</p>`;
   window.scrollTo(0, scroll);
   if (escOff) escOff();
   escOff = player.onChange(() => { const now = Date.now(); if (now - escLast > 900 && location.hash.startsWith('#/escuchar')) { escLast = now; ROUTES.escuchar(); } });

@@ -27,7 +27,17 @@ export function unlock() {
 
 export function configure(h) { hooks = { ...hooks, ...h }; }
 export function onChange(f) { listeners.add(f); return () => listeners.delete(f); }
-function emit() { for (const f of listeners) try { f(status()); } catch (e) {} }
+// La voz del iPhone se corta con la pantalla apagada: mientras suena, se mantiene la pantalla prendida.
+let wake = null;
+async function keepAwake(on) {
+  try {
+    if (on && !wake && 'wakeLock' in navigator && document.visibilityState === 'visible') { wake = await navigator.wakeLock.request('screen'); wake.addEventListener('release', () => { wake = null; }); }
+    if (!on && wake) { await wake.release(); wake = null; }
+  } catch (e) { wake = null; }
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && playing && mode === 'tts') keepAwake(true); });
+
+function emit() { keepAwake(playing && mode === 'tts'); for (const f of listeners) try { f(status()); } catch (e) {} }
 
 export function status() {
   const t = tts.status();
