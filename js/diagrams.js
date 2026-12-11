@@ -92,8 +92,8 @@ export const DIAGRAMS = {
       b += `<circle cx="185" cy="175" r="78" fill="${C.amber}" fill-opacity=".14" stroke="${C.amber}"/>`;
       b += T(105, 70, 'Poder', { size: 12, w: 700, fill: C.blueI }) + T(268, 70, 'Legitimidad', { size: 12, w: 700, fill: C.green }) + T(185, 240, 'Urgencia', { size: 12, w: 700, fill: C.amber });
       b += T(185, 82, 'Dominante', { size: 10, w: 600 }) + T(140, 160, 'Peligroso', { size: 10, w: 600 }) + T(232, 160, 'Dependiente', { size: 10, w: 600 });
-      b += T(185, 132, 'Decisivo', { size: 11, w: 800 });
-      b += T(100, 98, 'latente', { size: 9, w: 500, fill: C.muted }) + T(272, 98, 'latente', { size: 9, w: 500, fill: C.muted }) + T(185, 214, 'latente', { size: 9, w: 500, fill: C.muted });
+      b += T(185, 128, 'Definitivo', { size: 11, w: 800 }) + T(185, 141, '(decisivo)', { size: 8.5, w: 500, fill: C.muted });
+      b += T(100, 98, 'inactivo', { size: 9, w: 500, fill: C.muted }) + T(272, 98, 'discrecional', { size: 9, w: 500, fill: C.muted }) + T(185, 214, 'reclamante', { size: 9, w: 500, fill: C.muted });
       return svg(370, 262, b, 'Modelo de poder, legitimidad y urgencia');
     },
   },
@@ -278,6 +278,62 @@ export const DIAGRAMS = {
       return svg(370, 204, b, 'Matriz de atractividad de países');
     },
   },
+  diamante: {
+    titulo: 'Diamante de Porter',
+    uso: 'Para qué se usa: explicar por qué un país genera empresas competitivas en ciertos sectores y evaluar el entorno nacional de una industria.',
+    svg: () => {
+      let b = '';
+      const pts = [[185, 20], [345, 120], [185, 220], [25, 120]];
+      b += `<path d="M185 40 L325 120 L185 200 L45 120 Z" fill="none" stroke="${C.line}" stroke-width="2"/>`;
+      b += `<line x1="185" y1="40" x2="185" y2="200" stroke="${C.line}" stroke-dasharray="4 3"/><line x1="45" y1="120" x2="325" y2="120" stroke="${C.line}" stroke-dasharray="4 3"/>`;
+      const box = (x, y, t, f, tc) => R(x - 72, y - 22, 144, 44, f) + T(x, y - 3, t, { size: 9.5, w: 700, fill: tc });
+      b += box(185, 30, 'Estrategia, estructura\ny rivalidad', C.blueS, C.blueI) + box(185, 210, 'Sectores conexos\ny de apoyo', C.blueS, C.blueI);
+      b += box(78, 120, 'Condiciones de\nlos factores', C.amberS, C.amber) + box(292, 120, 'Condiciones de\nla demanda', C.greenS, C.green);
+      void pts; return svg(370, 240, b, 'Diamante de Porter');
+    },
+  },
+  carroll: {
+    titulo: 'Pirámide de Carroll',
+    uso: 'Para qué se usa: ordenar las responsabilidades de la empresa, desde ser rentable hasta contribuir a la comunidad.',
+    svg: () => {
+      let b = '';
+      const n = [['Filantrópicas', '', C.greenS, C.green], ['Éticas', 'obrar bien más allá de la ley', C.blueS, C.blueI], ['Legales', 'cumplir leyes y regulaciones', C.amberS, C.amber], ['Económicas', 'ser rentable: la base de todo', C.dark, '#FFFFFF']];
+      const w = (y) => (y - 6) / 212 * 340;
+      n.forEach(([t, sub, f, tc], i) => { const y0 = 6 + i * 53, y1 = y0 + 51; b += `<path d="M${185 - w(y0) / 2} ${y0} L${185 + w(y0) / 2} ${y0} L${185 + w(y1) / 2} ${y1} L${185 - w(y1) / 2} ${y1} Z" fill="${f}"/>`; b += T(185, y0 + (sub ? 26 : 40), t, { size: i ? 11 : 9.5, w: 700, fill: tc }) + (sub ? T(185, y0 + 41, sub, { size: 8.5, w: 500, fill: i === 3 ? '#D5D9E0' : C.muted }) : ''); });
+      b += T(300, 40, 'buena ciudadanía', { size: 8.5, w: 500, fill: C.muted, anchor: 'start' }).replace('x="300"', 'x="232"');
+      return svg(370, 222, b, 'Pirámide de Carroll');
+    },
+  },
+  yoshino: {
+    titulo: 'Tipos de alianza (Yoshino y Rangan)',
+    uso: 'Para qué se usa: anticipar cuánto conflicto y cuánta coordinación va a exigir una alianza, y cuánto gobierno y protección del conocimiento hace falta.',
+    svg: () => m2('Yoshino y Rangan', { yLab: 'Potencial de conflicto', xLab: 'Interacción organizativa', yHi: 'Alto', yLo: 'Bajo', xL: 'Baja', xR: 'Alta',
+      cells: [[C.soft, 'Precompetitivas', 'sectores distintos,\nnueva tecnología', C.ink], [C.redS, 'Competitivas', 'entre rivales directos', C.red], [C.blueS, 'Procompetitivas', 'verticales: proveedores\no distribuidores', C.blueI], [C.greenS, 'No competitivas', 'mismo sector,\nno rivales', C.green]] }),
+  },
+  peng: {
+    titulo: 'Triángulo estratégico de Peng',
+    uso: 'Para qué se usa: analizar una estrategia internacional mirando a la vez la industria, los recursos propios y las instituciones de cada país.',
+    svg: () => {
+      let b = `<path d="M185 30 L330 200 L40 200 Z" fill="${C.soft}" stroke="${C.line}" stroke-width="2"/>`;
+      b += R(115, 6, 140, 44, C.blueS) + T(185, 24, 'Condiciones de\nla industria', { size: 10, w: 700, fill: C.blueI });
+      b += R(250, 180, 116, 44, C.greenS) + T(308, 198, 'Recursos y\ncapacidades', { size: 10, w: 700, fill: C.green });
+      b += R(4, 180, 124, 44, C.amberS) + T(66, 198, 'Condiciones\ninstitucionales', { size: 10, w: 700, fill: C.amber });
+      b += T(185, 140, 'Estrategia', { size: 12, w: 800 }) + T(185, 156, 'internacional', { size: 12, w: 800 });
+      return svg(370, 230, b, 'Triángulo estratégico de Peng');
+    },
+  },
+  modos: {
+    titulo: 'Modos de entrada a mercados internacionales',
+    uso: 'Para qué se usa: elegir cómo entrar a un país según cuánto control se quiere y cuánto riesgo y compromiso de recursos se puede asumir.',
+    svg: () => {
+      let b = arrowDef();
+      const m = ['Exportación', 'Licencia', 'Franquicia', 'Contrato de\nproducción', 'Alianza', 'Joint venture', 'Adquisición', 'Greenfield'];
+      m.forEach((t, i) => { const x = 10 + i * 44, h = 30 + i * 18, y = 200 - h; const f = i < 2 ? C.greenS : i < 5 ? C.blueS : i < 6 ? C.amberS : C.redS; b += R(x, y, 40, h, f, 'none', 5); b += `<text transform="translate(${x + 24} ${196}) rotate(-90)" font-size="9" font-weight="700" fill="${C.ink}">${t.replace('\n', ' ')}</text>`; });
+      b += L(10, 214, 360, 214, C.muted) + T(185, 230, 'Más compromiso de recursos, control y riesgo →', { size: 9.5, w: 600, fill: C.muted });
+      return svg(370, 238, b, 'Modos de entrada');
+    },
+  },
+
   bsc: {
     titulo: 'Balanced Scorecard (Kaplan y Norton)',
     uso: 'Para qué se usa: traducir la estrategia en objetivos e indicadores equilibrados y controlar si se avanza, viendo la cadena causa y efecto.',

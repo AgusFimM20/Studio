@@ -8,7 +8,7 @@ import * as player from './player.js';
 import * as sync from './sync.js';
 import { DIAGRAMS, renderDiagram } from './diagrams.js';
 
-export const VERSION = '0.5.8';
+export const VERSION = '0.6.0';
 const $ = (sel, el = document) => el.querySelector(sel);
 const view = $('#view');
 
@@ -387,7 +387,9 @@ ROUTES.tema = (id) => {
       <span class="kicker">Con IA (necesita internet)</span>
       <div class="btnrow">
         <button class="btn ghost sm" data-act="ia-tema" data-id="${id}" data-modo="profundizar">Explicame mejor</button>
-        <button class="btn ghost sm" data-act="ia-tema" data-id="${id}" data-modo="ejemplo">Dame un caso real</button>
+        <button class="btn ghost sm" data-act="ia-tema" data-id="${id}" data-modo="ejemplo">Dame un ejemplo</button>
+        <button class="btn ghost sm" data-act="ia-tema" data-id="${id}" data-modo="grafico">Haceme un gráfico</button>
+        <button class="btn ghost sm" data-act="ia-tema" data-id="${id}" data-modo="caso">Un caso real</button>
         <button class="btn ghost sm" data-act="ia-tema" data-id="${id}" data-modo="preguntas">Más preguntas</button>
       </div>
       <div id="ia-out"></div>
@@ -403,12 +405,14 @@ ROUTES.tema = (id) => {
 
 function bloque(b) {
   if (b.src === 'grafico') return renderDiagram(b.id);
+  if (b.src === 'catedra') return `<div class="col" style="gap:6px"><span class="src">Material de la cátedra${b.titulo ? ' · ' + esc(b.titulo) : ''}</span><div class="prose">${md(b.md)}</div></div>`;
+  if (b.src === 'ia' && b.titulo) return `<section class="ia"><span class="ia-h">${I.sparkle.replace('width="22" height="22"', 'width="14" height="14"')} ${esc(b.titulo)} · completado por IA</span><div class="prose">${md(b.md)}</div></section>`;
   if (b.src === 'ia') return `<section class="ia"><span class="ia-h">${I.sparkle.replace('width="22" height="22"', 'width="14" height="14"')} Completado por IA · verificar con la bibliografía</span><div class="prose">${md(b.md)}</div></section>`;
   return `<div class="col" style="gap:6px">${b.titulo ? `<span class="src">${esc(b.titulo)}</span>` : ''}<div class="prose">${md(b.md)}</div></div>`;
 }
 function bloqueExtra(b) {
   const lbl = b.src === 'material' ? `De tu material${b.origen ? ': ' + esc(b.origen) : ''}` : b.src === 'nota' ? 'Tu nota' : 'Agregado por IA';
-  return `<section class="${b.src === 'ia' ? 'ia' : 'user-block'}"><div class="row" style="justify-content:space-between"><span class="${b.src === 'ia' ? 'ia-h' : 'src'}">${lbl}${b.titulo ? ' · ' + esc(b.titulo) : ''}</span><button class="btn ghost sm" style="height:32px;padding:0 10px;font-size:12px" data-act="del-extra" data-tema="${b.temaId}" data-id="${b.id}">Quitar</button></div><div class="prose">${md(b.md)}</div></section>`;
+  return `<section class="${b.src === 'ia' ? 'ia' : 'user-block'}"><div class="row" style="justify-content:space-between"><span class="${b.src === 'ia' ? 'ia-h' : 'src'}">${lbl}${b.titulo ? ' · ' + esc(b.titulo) : ''}</span><button class="btn ghost sm" style="height:32px;padding:0 10px;font-size:12px" data-act="del-extra" data-tema="${b.temaId}" data-id="${b.id}">Quitar</button></div>${b.svg ? `<div class="ia-svg">${b.svg}</div>` : ''}${b.md ? `<div class="prose">${md(b.md)}</div>` : ''}</section>`;
 }
 
 ROUTES.practicar = () => {
@@ -526,7 +530,7 @@ ROUTES.quiz = (modo, id) => {
         return `<button class="opt ${cls}" data-act="pick" data-k="${k}" ${s.picked !== null ? 'disabled' : ''}><span class="let">${letters[k]}</span><span class="grow">${esc(o)}</span></button>`;
       }).join('')}
     </div>
-    ${s.picked !== null ? `<div class="fb ${s.picked === q.ok ? 'good' : 'bad'}"><b style="font-size:15px">${s.picked === q.ok ? 'Correcto' : 'Era la ' + letters[q.ok]}</b><span>${esc(q.exp || '')}</span></div>
+    ${s.picked !== null ? `<div class="fb ${s.picked === q.ok ? 'good' : 'bad'}"><b style="font-size:15px">${s.picked === q.ok ? 'Correcto' : 'Era la ' + letters[q.ok] + ': ' + esc(q.ops[q.ok])}</b><span><b>Por qué:</b> ${esc(q.exp || `la respuesta correcta es "${q.ops[q.ok]}".`)}</span><a href="#/tema/${q.temaId}" style="font-size:13px;font-weight:600;text-decoration:underline">Repasar este tema</a></div>
       <button class="btn block" data-act="next">${s.i + 1 < s.list.length ? 'Siguiente' : 'Ver resultado'}</button>` : `<p class="small muted" style="text-align:center">Elegí una opción. Funciona sin conexión.</p>`}`;
 };
 
@@ -1213,10 +1217,23 @@ async function iaTema(id, modo) {
   out.innerHTML = `<div class="row small muted"><span class="spinner"></span><span>Pensando...</span></div>`;
   const pedidos = {
     profundizar: 'Explicá este tema de forma más clara y profunda que el resumen: la idea central, cómo se conecta con otros temas de la materia y los errores típicos al explicarlo en un oral. Markdown simple, máximo 350 palabras.',
-    ejemplo: 'Dá un caso real y concreto de una empresa (preferentemente argentina o latinoamericana con operaciones internacionales) que ilustre este tema. Contá el caso y después marcá cómo se aplica cada concepto. Si no estás seguro de un dato, no lo inventes. Markdown simple, máximo 300 palabras.',
+    ejemplo: 'Armá un ejemplo práctico y resuelto de este tema, como el que daría un docente para que se entienda cómo se aplica. Si el tema es una herramienta (tablero, matriz, FODA, cuadro de mando, matriz de atractividad, etc.), mostrála completa con una empresa ficticia argentina y una tabla en markdown (| col | col |) con datos inventados y aclarados como ilustrativos, y después explicá cómo se lee y qué decisión se toma. Si es un concepto, mostrá una situación concreta paso a paso. Máximo 350 palabras.',
+    caso: 'Dá un caso real y concreto de una empresa (preferentemente argentina o latinoamericana con operaciones internacionales) que ilustre este tema. Contá el caso y después marcá cómo se aplica cada concepto. Si no estás seguro de un dato, no lo inventes. Markdown simple, máximo 300 palabras.',
     preguntas: null,
   };
   try {
+    if (modo === 'grafico') {
+      const r = await G.generate(state.settings, { json: true, temperature: 0.3, parts: [{ text: `Tema: ${t.nombre} (materia ${ref.materia.nombre}). Contenido:\n${base}\n\nDiseñá UN gráfico que ayude a entender y recordar este tema (matriz, diagrama de flujo, ciclo, pirámide, tabla visual, relaciones causa-efecto: lo que mejor lo explique).
+Devolvé SOLO JSON: {"titulo": "título corto", "svg": "<svg ...>...</svg>", "explicacion": "2 o 3 oraciones: cómo se lee el gráfico y para qué sirve"}.
+Reglas del SVG: viewBox="0 0 360 H" con H entre 200 y 420; sin width ni height fijos; solo rect, circle, ellipse, line, polyline, polygon, path, text, g, defs, marker; nada de script, imágenes, foreignObject ni enlaces; texto de 9 a 13 px con font-family="Inter, sans-serif"; que ningún texto se salga ni se superponga; colores suaves de fondo (#E3E7FF, #DDF0E8, #FCEBD5, #F8E1E1, #F2F3F6) y texto oscuro (#15171C, #1F2D9E, #0B6650, #9A5200). En español.` }] });
+      const svgLimpio = limpiarSVG(r.svg || '');
+      if (!svgLimpio) throw new Error('La IA no devolvió un gráfico válido. Probá de nuevo.');
+      const bid = 'v' + Date.now().toString(36);
+      (state.extra[id] = state.extra[id] || []).push({ id: bid, temaId: id, src: 'ia', titulo: r.titulo || 'Gráfico', svg: svgLimpio, md: r.explicacion || '', fecha: Date.now() });
+      save('extra');
+      route();
+      return;
+    }
     if (modo === 'preguntas') {
       const r = await G.generate(state.settings, { json: true, parts: [{ text: `Tema: ${t.nombre} (materia ${ref.materia.nombre}). Resumen:\n${base}\n\nGenerá preguntas nuevas, distintas de las obvias. Devolvé SOLO JSON: {"quiz":[{"q":"","ops":["","","",""],"ok":0,"exp":""}],"oral":[{"q":"","guia":["",""]}],"tarjetas":[{"f":"","b":""}]} con 3 de quiz, 2 de oral y 3 tarjetas, en español rioplatense.` }] });
       const x = state.extraItems[id] = state.extraItems[id] || { tarjetas: [], quiz: [], oral: [] };
@@ -1231,10 +1248,34 @@ async function iaTema(id, modo) {
     }
     const txt = await G.generate(state.settings, { parts: [{ text: `Materia: ${ref.materia.nombre}. Tema: ${t.nombre}.\nResumen que ya tiene el alumno:\n${base}\n\n${pedidos[modo]} Escribí en español rioplatense, directo, sin frases de relleno.` }] });
     const bid = 'i' + Date.now().toString(36);
-    (state.extra[id] = state.extra[id] || []).push({ id: bid, temaId: id, src: 'ia', titulo: modo === 'ejemplo' ? 'Caso real' : 'Explicación', md: txt, fecha: Date.now() });
+    (state.extra[id] = state.extra[id] || []).push({ id: bid, temaId: id, src: 'ia', titulo: modo === 'ejemplo' ? 'Ejemplo' : modo === 'caso' ? 'Caso real' : 'Explicación', md: txt, fecha: Date.now() });
     save('extra');
     route();
   } catch (e) { out.innerHTML = `<div class="small" style="color:#9A1B1B">${esc(e.message)}</div>`; }
+}
+
+// Deja solo elementos gráficos seguros del SVG que genera la IA.
+function limpiarSVG(txt) {
+  try {
+    const m = String(txt).match(/<svg[\s\S]*<\/svg>/i);
+    if (!m) return '';
+    const doc = new DOMParser().parseFromString(m[0], 'image/svg+xml');
+    const root = doc.documentElement;
+    if (!root || root.nodeName.toLowerCase() !== 'svg' || doc.querySelector('parsererror')) return '';
+    const OK = new Set(['svg', 'g', 'defs', 'marker', 'rect', 'circle', 'ellipse', 'line', 'polyline', 'polygon', 'path', 'text', 'tspan', 'title', 'lineargradient', 'stop']);
+    const walk = (el) => {
+      for (const c of [...el.children]) {
+        if (!OK.has(c.nodeName.toLowerCase())) { c.remove(); continue; }
+        for (const a of [...c.attributes]) { const n = a.name.toLowerCase(); if (n.startsWith('on') || n === 'href' || n === 'xlink:href' || n === 'style' && /url\(/i.test(a.value)) c.removeAttribute(a.name); }
+        walk(c);
+      }
+    };
+    for (const a of [...root.attributes]) if (a.name.toLowerCase().startsWith('on')) root.removeAttribute(a.name);
+    walk(root);
+    root.removeAttribute('width'); root.removeAttribute('height');
+    root.setAttribute('role', 'img');
+    return new XMLSerializer().serializeToString(root);
+  } catch (e) { return ''; }
 }
 
 async function iaOral(s) {
@@ -1365,6 +1406,8 @@ ROUTES.leer = (uid, idx) => {
 function resumenHTML(m, marcar) {
   const blq = (b) => {
     if (b.src === 'grafico') return renderDiagram(b.id);
+    if (b.src === 'catedra') return `${marcar ? '<span class="res-tag" style="color:var(--muted)">Material de la cátedra</span>' : ''}<div class="prose">${md(b.md)}</div>`;
+    if (b.svg) return `<div class="ia-svg">${b.svg}</div>${b.md ? `<div class="prose">${md(b.md)}</div>` : ''}`;
     const ia = b.src === 'ia';
     const etiqueta = ia ? 'Completado por IA' : b.src === 'material' ? `De tu material${b.origen ? ': ' + esc(b.origen) : ''}` : '';
     return marcar && (ia || b.src === 'material') ? `<div class="${ia ? 'res-ia' : 'res-mat'}"><span class="res-tag">${etiqueta}</span><div class="prose">${md(b.md)}</div></div>` : `<div class="prose">${md(b.md)}</div>`;

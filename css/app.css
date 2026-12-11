@@ -210,3 +210,10 @@ label.lbl{font-size:13px;font-weight:600;color:var(--muted)}
 .topbar.two .t-left h1{min-width:0}
 
 .btn.spin svg{animation:spin 1s linear infinite}
+
+.tbl{overflow-x:auto;margin:0 -2px}
+.tbl table{border-collapse:collapse;font-size:13px;min-width:100%}
+.tbl th,.tbl td{border:1px solid var(--line);padding:6px 8px;text-align:left;vertical-align:top}
+.tbl th{background:var(--soft);font-weight:700}
+.ia-svg svg{width:100%;height:auto;max-width:520px;display:block;margin:0 auto}
+@media print{.tbl{overflow:visible}}
