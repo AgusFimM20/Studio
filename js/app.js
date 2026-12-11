@@ -8,7 +8,7 @@ import * as player from './player.js';
 import * as sync from './sync.js';
 import { DIAGRAMS, renderDiagram } from './diagrams.js';
 
-export const VERSION = '0.5.1';
+export const VERSION = '0.5.2';
 const $ = (sel, el = document) => el.querySelector(sel);
 const view = $('#view');
 
@@ -208,9 +208,10 @@ function renderTop() {
       <span class="chip ${online ? 'ok' : 'off'}">${online ? 'Offline listo' : 'Sin conexión'}</span>
       <button class="iconbtn" data-act="update" aria-label="${updateReady ? 'Actualizar: hay una versión nueva' : 'Buscar actualización'}">${I.refresh}${updateReady ? '<span class="dot"></span>' : ''}</button>
     </div>`;
+  const flecha = (href, lbl, d, id) => href ? `<a class="navarrow" href="${href}" aria-label="${lbl}" data-act="leer-sig" data-id="${id}">${d ? I.back.replace('m15 18-6-6 6-6', 'm9 18 6-6-6-6') : I.back}</a>` : '<span class="navarrow off" aria-hidden="true"></span>';
   const titles = `<div class="t-left grow">
         ${top.kicker ? `<span class="t-kicker">${esc(top.kicker)}</span>` : ''}
-        <h1 style="${top.small ? 'font-size:23px' : ''}">${esc(top.title)}</h1>
+        ${top.nav ? `<div class="row" style="gap:10px;align-items:center">${flecha(top.nav.prev, 'Tema anterior', 0, top.nav.id)}<h1 class="grow" style="${top.small ? 'font-size:23px' : ''}">${esc(top.title)}</h1>${flecha(top.nav.next, top.nav.nextLbl, 1, top.nav.id)}</div>` : `<h1 style="${top.small ? 'font-size:23px' : ''}">${esc(top.title)}</h1>`}
       </div>`;
   $('#topbar').classList.toggle('two', !!top.back);
   $('#topbar').innerHTML = top.back
@@ -347,11 +348,18 @@ ROUTES.tema = (id) => {
   const ref = TEMAS.get(id);
   if (!ref) { view.innerHTML = `<div class="empty">No encontré ese tema.</div>`; return; }
   const { tema: t, unidad: u } = ref;
-  top = { kicker: `Unidad ${u.num} · ${u.nombre}`, title: t.nombre, back: '#/temario', small: t.nombre.length > 28 };
+  const us = ref.materia.unidades;
+  const ui = us.indexOf(u), ti = u.temas.indexOf(t);
+  const prevT = ti > 0 ? u.temas[ti - 1] : ui > 0 ? us[ui - 1].temas[us[ui - 1].temas.length - 1] : null;
+  const ultimo = ti === u.temas.length - 1;
+  const nextHref = ultimo ? `#/quiz/unidad/${u.id}` : `#/tema/${u.temas[ti + 1].id}`;
+  top = { kicker: `Unidad ${u.num} · ${u.nombre} · ${ti + 1} de ${u.temas.length}`, title: t.nombre, back: '#/temario', small: t.nombre.length > 28,
+    nav: { id, prev: prevT ? `#/tema/${prevT.id}` : '', next: nextHref, nextLbl: ultimo ? 'Test de la unidad' : 'Tema siguiente' } };
   const e = estado(id);
   const it = items(id);
   const extra = state.extra[id] || [];
   view.innerHTML = `
+    <div class="bar">${u.temas.map((_, k) => `<span style="background:${k < ti ? 'var(--ok)' : k === ti ? 'var(--accent)' : 'var(--line2)'}"></span>`).join('')}</div>
     <div class="seg" role="group" aria-label="Estado del tema">
       ${['pendiente', 'visto', 'aprendido'].map((v) => `<button data-act="estado" data-id="${id}" data-v="${v}" class="${e === v ? 'on' : ''}">${v[0].toUpperCase() + v.slice(1)}</button>`).join('')}
     </div>
@@ -379,7 +387,11 @@ ROUTES.tema = (id) => {
         <button class="btn ghost sm" data-act="ia-tema" data-id="${id}" data-modo="preguntas">Más preguntas</button>
       </div>
       <div id="ia-out"></div>
-    </section>`;
+    </section>
+    <nav class="reader-nav">
+      ${prevT ? `<a class="btn ghost" href="#/tema/${prevT.id}" data-act="leer-sig" data-id="${id}" aria-label="Tema anterior">${I.back}</a>` : '<span></span>'}
+      <a class="btn grow" href="${nextHref}" data-act="leer-sig" data-id="${id}">${ultimo ? `Terminé la Unidad ${esc(u.num)}: hacer el test` : `Siguiente: ${esc(u.temas[ti + 1].nombre.length > 34 ? u.temas[ti + 1].nombre.slice(0, 32) + '…' : u.temas[ti + 1].nombre)}`}</a>
+    </nav>`;
   // Marca "visto" después de 40 segundos de lectura.
   const tm = setTimeout(() => { if (estado(id) === 'pendiente') { setEstado(id, 'visto', true); toast('Tema marcado como visto'); route(); } }, 40000);
   cleanup = () => clearTimeout(tm);
@@ -1225,24 +1237,9 @@ function siguientePaso(m, modo, id) {
 
 ROUTES.leer = (uid, idx) => {
   const m = materiaActual();
-  const us = m.unidades;
-  const ui = us.findIndex((u) => u.id === uid);
-  const u = us[ui];
-  if (!u) { view.innerHTML = '<div class="empty">No encontré la unidad.</div>'; return; }
-  const i = Math.max(0, Math.min(u.temas.length - 1, +idx || 0));
-  const t = u.temas[i];
-  ROUTES.tema(t.id);
-  top.back = '#/temario';
-  top.kicker = `Unidad ${u.num} · tema ${i + 1} de ${u.temas.length}`;
-  const prev = i > 0 ? `#/leer/${uid}/${i - 1}` : ui > 0 ? `#/leer/${us[ui - 1].id}/${us[ui - 1].temas.length - 1}` : '';
-  const ultimo = i === u.temas.length - 1;
-  const next = ultimo ? `#/quiz/unidad/${uid}` : `#/leer/${uid}/${i + 1}`;
-  const barra = `<div class="bar">${u.temas.map((_, k) => `<span style="background:${k < i ? 'var(--ok)' : k === i ? 'var(--accent)' : 'var(--line2)'}"></span>`).join('')}</div>`;
-  view.insertAdjacentHTML('afterbegin', barra);
-  view.insertAdjacentHTML('beforeend', `<nav class="reader-nav">
-    ${prev ? `<a class="btn ghost" href="${prev}" data-act="leer-sig" data-id="${t.id}" aria-label="Tema anterior">${I.back}</a>` : '<span></span>'}
-    <a class="btn grow" href="${next}" data-act="leer-sig" data-id="${t.id}">${ultimo ? `Terminé la unidad: hacer el test` : `Siguiente: ${esc(u.temas[i + 1].nombre.length > 34 ? u.temas[i + 1].nombre.slice(0, 32) + '…' : u.temas[i + 1].nombre)}`}</a>
-  </nav>`);
+  const u = m.unidades.find((x) => x.id === uid) || m.unidades[0];
+  const t = u.temas[Math.max(0, Math.min(u.temas.length - 1, +idx || 0))];
+  location.replace('#/tema/' + t.id);
 };
 
 // ---------- Resumen completo (apuntes completados) ----------
@@ -1639,9 +1636,12 @@ document.addEventListener('click', async (ev) => {
     case 'res-ir': ev.preventDefault(); { const t = document.getElementById('res-' + el.dataset.id); if (t) t.scrollIntoView({ behavior: 'smooth', block: 'start' }); } break;
     case 'leer-sig': {
       setEstado(el.dataset.id, 'visto', true);
-      const mm = /#\/leer\/([^/]+)\/(\d+)/.exec(el.getAttribute('href') || '');
+      const href = el.getAttribute('href') || '';
+      const mm = /#\/leer\/([^/]+)\/(\d+)/.exec(href);
+      const mt = /#\/tema\/(.+)$/.exec(href);
       const lec = state.settings.lectura || {}; const mat = materiaActual();
-      if (mm) lec[mat.id] = { u: mm[1], i: +mm[2] }; else { const ui = mat.unidades.findIndex((u) => u.id === (/quiz\/unidad\/(.+)$/.exec(el.getAttribute('href')) || [])[1]); if (ui >= 0 && ui < mat.unidades.length - 1) lec[mat.id] = { u: mat.unidades[ui + 1].id, i: 0 }; }
+      if (mt && TEMAS.get(mt[1])) { const r = TEMAS.get(mt[1]); lec[mat.id] = { u: r.unidad.id, i: r.unidad.temas.indexOf(r.tema) }; }
+      else if (mm) lec[mat.id] = { u: mm[1], i: +mm[2] }; else { const ui = mat.unidades.findIndex((u) => u.id === (/quiz\/unidad\/(.+)$/.exec(el.getAttribute('href')) || [])[1]); if (ui >= 0 && ui < mat.unidades.length - 1) lec[mat.id] = { u: mat.unidades[ui + 1].id, i: 0 }; }
       state.settings.lectura = lec; save('settings');
       break;
     }

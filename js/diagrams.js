@@ -121,7 +121,7 @@ export const DIAGRAMS = {
     titulo: 'FODA cruzado',
     uso: 'Para qué se usa: pasar del diagnóstico a acciones, cruzando factores internos (fortalezas y debilidades) con externos (oportunidades y amenazas).',
     svg: () => {
-      const ox = 80, oy = 40, s = 136, g = 6; let b = '';
+      const ox = 104, oy = 40, s = 128, g = 6; let b = '';
       b += T(ox + s / 2, 26, 'Fortalezas', { size: 11, w: 700, fill: C.green }) + T(ox + s * 1.5 + g, 26, 'Debilidades', { size: 11, w: 700, fill: C.red });
       b += T(ox - 8, oy + s / 2 + 4, 'Oportunidades', { size: 11, w: 700, fill: C.blueI, anchor: 'end' }) + T(ox - 8, oy + s * 1.5 + g + 4, 'Amenazas', { size: 11, w: 700, fill: C.amber, anchor: 'end' });
       const c = [[C.greenS, 'FO', 'ofensivas: usar F\npara aprovechar O'], [C.blueS, 'DO', 'reorientación: superar\nD con las O'], [C.amberS, 'FA', 'defensivas: usar F\ncontra A'], [C.redS, 'DA', 'supervivencia: reducir\nD y evitar A']];
