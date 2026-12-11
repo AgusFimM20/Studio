@@ -42,11 +42,12 @@ export const state = {
   extraItems: {}, // temaId -> { tarjetas:[], quiz:[], oral:[] } agregados por IA
   audios: {},     // temaId -> { fecha, dur, size, estilo } (los blobs van aparte, en 'audio:<id>')
   sprints: [],    // [{ id, inicio, fin, objetivo, temas:[], cerrado, retro, t }]
-  tomb: {},       // ids borrados (para que la sincronización no los reviva)
+  tomb: {},
+  tests: {},     // tests sin terminar: key -> estado       // ids borrados (para que la sincronización no los reviva)
   settings: { geminiKey: '', geminiModel: '', voice: '', rate: 1, pausas: false, audioEstilo: 'narrador', vozA: 'Kore', vozB: 'Puck', groqKey: '', openrouterKey: '', sbUrl: '', sbAnon: '', sbEmail: '' },
 };
 
-const BLOCKS = ['progress', 'srs', 'history', 'extra', 'extraItems', 'audios', 'sprints', 'tomb', 'settings'];
+const BLOCKS = ['progress', 'srs', 'history', 'extra', 'extraItems', 'audios', 'sprints', 'tomb', 'tests', 'settings'];
 
 export async function loadState() {
   for (const b of BLOCKS) {
@@ -60,17 +61,22 @@ export async function loadState() {
 
 const pending = new Set();
 let timer = null;
+export async function flush() {
+  clearTimeout(timer);
+  const list = [...pending];
+  pending.clear();
+  for (const b of list) {
+    try { await kv.set(b, state[b]); } catch (e) { console.warn('No se pudo guardar', b, e); }
+  }
+}
 export function save(block) {
   pending.add(block);
   clearTimeout(timer);
-  timer = setTimeout(async () => {
-    const list = [...pending];
-    pending.clear();
-    for (const b of list) {
-      try { await kv.set(b, state[b]); } catch (e) { console.warn('No se pudo guardar', b, e); }
-    }
-  }, 150);
+  timer = setTimeout(flush, 150);
 }
+// Guardar enseguida si la app se cierra o pasa a segundo plano.
+addEventListener('pagehide', () => { flush(); });
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flush(); });
 
 export function exportBackup() {
   const data = {};

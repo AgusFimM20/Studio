@@ -8,7 +8,7 @@ import * as player from './player.js';
 import * as sync from './sync.js';
 import { DIAGRAMS, renderDiagram } from './diagrams.js';
 
-export const VERSION = '0.6.3';
+export const VERSION = '0.6.4';
 const $ = (sel, el = document) => el.querySelector(sel);
 const view = $('#view');
 
@@ -273,6 +273,7 @@ ROUTES.hoy = () => {
   view.innerHTML = `
     ${state.settings.sbUrl || state.settings.geminiKey ? `<div class="card col" style="padding:10px 12px 12px 14px;gap:10px">${state.settings.sbUrl ? `<div class="row" style="gap:10px"><span class="small muted grow" id="sync-hoy">Sincronizado ${hace}</span><button class="btn sm" data-act="sb-sync-hoy">${I.refresh} Sincronizar ahora</button></div>` : ''}${barraIA()}</div>` : ''}
     ${selectorMaterias()}
+    ${testsPendientes().slice(0, 2).map((x) => `<div class="card row" style="padding:12px 14px"><span class="col grow" style="gap:2px"><b style="font-size:14px">${esc(nombreTest(x))} sin terminar</b><span class="small muted">Vas por la pregunta ${x.i + 1} de ${x.list.length} · ${x.ok} bien</span></span><a class="btn sm" href="${x.key}">Seguir</a><button class="btn ghost sm" data-act="descartar-test" data-key="${esc(x.key)}" aria-label="Descartar" style="width:40px;padding:0">${I.close}</button></div>`).join('')}
     <section class="card dark col" style="gap:12px">
       <div class="row" style="justify-content:space-between">
         <span class="kicker">${esc(m.tipo === 'autodidacta' ? 'Aprendizaje propio' + (m.examen?.fecha ? ' · meta' : '') : m.tipo === 'tesis' ? 'Defensa de tesis' : m.examen?.tipo === 'oral' ? 'Final oral' : 'Examen')}${dias !== null ? ` · ${dias > 1 ? `en ${dias} días` : dias === 1 ? 'mañana' : dias === 0 ? 'hoy' : 'ya pasó'}` : ''}</span>
@@ -478,8 +479,33 @@ ROUTES.repaso = (modo, id) => {
 };
 
 // ---------- Quiz de opción múltiple ----------
+// Tests sin terminar: se guardan (y se sincronizan) para seguirlos en otro dispositivo.
+function guardarTest(s) {
+  if (!s || s.kind !== 'quiz' || s.modo === 'rapido') return;
+  state.tests = state.tests || {};
+  if (s.i >= s.list.length) state.tests[s.key] = { key: s.key, hecho: true, t: Date.now() };
+  else state.tests[s.key] = { key: s.key, modo: s.modo, id: s.id, list: s.list, i: s.i, ok: s.ok, fallos: s.fallos, back: s.back, materia: materiaActual()?.id, t: Date.now() };
+  save('tests');
+}
+function testsPendientes() {
+  const m = materiaActual();
+  return Object.values(state.tests || {}).filter((x) => !x.hecho && x.list && x.materia === m?.id && x.i < x.list.length).sort((a, b) => b.t - a.t);
+}
+function nombreTest(x) {
+  const m = materiaActual();
+  if (x.modo === 'unidad') return `Test de la Unidad ${m.unidades.find((u) => u.id === x.id)?.num || ''}`;
+  if (x.modo === 'parcial') return `Test del ${(parciales(m)[+x.id]?.nombre || 'parcial').toLowerCase()}`;
+  if (x.modo === 'total') return 'Test final (I a V)';
+  return `Quiz: ${TEMAS.get(x.id)?.tema.nombre || ''}`;
+}
+
 ROUTES.quiz = (modo, id) => {
   const m = materiaActual();
+  const guardado = (state.tests || {})[location.hash];
+  if ((!session || session.kind !== 'quiz' || session.key !== location.hash) && guardado && !guardado.hecho && guardado.list && guardado.i < guardado.list.length) {
+    session = { kind: 'quiz', key: guardado.key, modo: guardado.modo, id: guardado.id, list: guardado.list, i: guardado.i, picked: null, ok: guardado.ok, fallos: guardado.fallos || [], back: guardado.back };
+    toast(`Seguís donde dejaste: pregunta ${guardado.i + 1} de ${guardado.list.length}`);
+  }
   if (!session || session.kind !== 'quiz' || session.key !== location.hash) {
     let pool = [];
     let temas = temasDe(m);
@@ -1844,10 +1870,11 @@ document.addEventListener('click', async (ev) => {
     case 'pick': if (s && s.kind === 'quiz' && s.picked === null) {
       const q = s.list[s.i]; s.picked = +el.dataset.k; const ok = s.picked === q.ok; if (ok) s.ok++;
       if (!ok) s.fallos.push(q.temaId);
-      record('quiz', q.temaId, q.id, ok); setEstado(q.temaId, 'visto', true); route();
+      record('quiz', q.temaId, q.id, ok); setEstado(q.temaId, 'visto', true); s.i++; guardarTest(s); s.i--; route();
     } break;
-    case 'next': if (s) { s.i++; s.picked = null; route(); } break;
-    case 'again': session = null; route(); break;
+    case 'next': if (s) { s.i++; s.picked = null; guardarTest(s); route(); } break;
+    case 'again': if (s && s.kind === 'quiz') { state.tests = state.tests || {}; state.tests[s.key] = { key: s.key, hecho: true, t: Date.now() }; save('tests'); } session = null; route(); break;
+    case 'descartar-test': state.tests = state.tests || {}; state.tests[el.dataset.key] = { key: el.dataset.key, hecho: true, t: Date.now() }; save('tests'); route(); break;
     case 'oral-reveal': if (s) { const a = $('#ans'); s.answer = a ? a.value : ''; s.phase = 'a'; route(); } break;
     case 'oral-ia': if (s) iaOral(s); break;
     case 'oral-grade': if (s && s.kind === 'oral') {

@@ -62,7 +62,7 @@ export async function signOut() { const c = await client(); await c.auth.signOut
 async function snapshot() {
   return {
     progress: state.progress, srs: state.srs, history: state.history, extra: state.extra, extraItems: state.extraItems,
-    sprints: state.sprints || [], tomb: state.tomb || {}, materias: (await kv.get('materias')) || [],
+    sprints: state.sprints || [], tomb: state.tomb || {}, tests: state.tests || {}, materias: (await kv.get('materias')) || [],
     prefs: { fechas: state.settings.fechas || {}, rate: state.settings.rate, pausas: state.settings.pausas, materia: state.settings.materia, archivadas: state.settings.archivadas || [] },
   };
 }
@@ -111,6 +111,7 @@ export function merge(L, R) {
     extra: mergeLists(L.extra, R.extra, tomb),
     extraItems: mergeItems(L.extraItems, R.extraItems),
     sprints: byId(L.sprints, R.sprints, (s) => s.t || 0),
+    tests: (() => { const o = { ...(R.tests || {}) }; for (const [k, v] of Object.entries(L.tests || {})) if (!o[k] || (v.t || 0) >= (o[k].t || 0)) o[k] = v; return o; })(),
     materias: byId(L.materias, R.materias, (m) => m.t || 0).filter((m) => !tomb[m.id]),
     tomb,
     prefs: { ...(R.prefs || {}), ...(L.prefs || {}), fechas: { ...((R.prefs || {}).fechas || {}), ...((L.prefs || {}).fechas || {}) } },
@@ -127,10 +128,10 @@ export async function syncNow() {
   const merged = row ? merge(local, row.data) : local;
   // Aplicar localmente
   state.progress = merged.progress; state.srs = merged.srs; state.history = merged.history;
-  state.extra = merged.extra; state.extraItems = merged.extraItems; state.sprints = merged.sprints; state.tomb = merged.tomb;
+  state.extra = merged.extra; state.extraItems = merged.extraItems; state.sprints = merged.sprints; state.tomb = merged.tomb; state.tests = merged.tests || {};
   state.settings.fechas = merged.prefs.fechas || {};
   if (merged.prefs.archivadas) state.settings.archivadas = merged.prefs.archivadas;
-  ['progress', 'srs', 'history', 'extra', 'extraItems', 'sprints', 'tomb', 'settings'].forEach(save);
+  ['progress', 'srs', 'history', 'extra', 'extraItems', 'sprints', 'tomb', 'tests', 'settings'].forEach(save);
   await kv.set('materias', merged.materias);
   const up = await c.from('studio_data').upsert({ user_id: ud.user.id, data: merged, updated_at: new Date().toISOString() });
   if (up.error) throw new Error(up.error.message);
