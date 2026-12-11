@@ -8,7 +8,7 @@ import * as player from './player.js';
 import * as sync from './sync.js';
 import { DIAGRAMS, renderDiagram } from './diagrams.js';
 
-export const VERSION = '0.6.1';
+export const VERSION = '0.6.2';
 const $ = (sel, el = document) => el.querySelector(sel);
 const view = $('#view');
 
@@ -271,7 +271,7 @@ ROUTES.hoy = () => {
     const ls = state.settings.lastSync;
   const hace = ls ? (() => { const mi = Math.round((Date.now() - ls) / 60000); return mi < 1 ? 'recién' : mi < 60 ? `hace ${mi} min` : mi < 1440 ? `hace ${Math.round(mi / 60)} h` : new Date(ls).toLocaleDateString('es-AR'); })() : 'nunca';
   view.innerHTML = `
-    ${state.settings.sbUrl ? `<div class="row card" style="padding:8px 8px 8px 14px;gap:10px"><span class="small muted grow" id="sync-hoy">Sincronizado ${hace}</span><button class="btn sm" data-act="sb-sync-hoy">${I.refresh} Sincronizar ahora</button></div>` : ''}
+    ${state.settings.sbUrl || state.settings.geminiKey ? `<div class="card col" style="padding:10px 12px 12px 14px;gap:10px">${state.settings.sbUrl ? `<div class="row" style="gap:10px"><span class="small muted grow" id="sync-hoy">Sincronizado ${hace}</span><button class="btn sm" data-act="sb-sync-hoy">${I.refresh} Sincronizar ahora</button></div>` : ''}${barraIA()}</div>` : ''}
     ${selectorMaterias()}
     <section class="card dark col" style="gap:12px">
       <div class="row" style="justify-content:space-between">
@@ -307,6 +307,7 @@ ROUTES.hoy = () => {
       <a class="tile" href="#/cargar">${I.plus}<b>Cargar material</b><span>Word, PDF, audio, video</span></a>
     </div>
 
+    ${panelPregunta('')}
     <button class="card row" data-act="listen-review" style="text-align:left;padding:12px 14px">
       <span class="playbtn">${I.play}</span>
       <span class="col grow" style="gap:2px"><b style="font-size:14px">Escuchar un repaso de 20 min</b><span class="small muted">Temas flojos primero, con pausas para responder</span></span>
@@ -375,6 +376,7 @@ ROUTES.tema = (id) => {
       ${t.tipo === 'guion' ? `<a class="btn sm" href="#/ensayo/${id}">${I.clock} Ensayar con cronómetro</a>` : ''}
     </div>
     ${state.audios[id] ? `<div class="row small muted" style="gap:8px">${I.head.replace('width="22" height="22"', 'width="16" height="16"')}<span class="grow">Audio con voz natural descargado · ${Math.max(1, Math.round((state.audios[id].dur || 0) / 60))} min</span><button class="btn ghost sm" style="height:32px;font-size:12px" data-act="share-audio" data-id="${id}">Guardar en Archivos</button></div>` : ''}
+    ${panelPregunta(id)}
     ${aRepasar(id) ? `<div class="chip warn" style="align-self:flex-start;height:auto;padding:8px 12px;white-space:normal">Lo tenías aprendido, pero tus últimas respuestas bajaron. Conviene repasarlo.</div>` : ''}
     ${!(t.bloques || []).length && !extra.length ? `<section class="card col" style="gap:8px"><b>Este tema todavía no tiene contenido</b><span class="small muted" style="line-height:1.5">Cargá tu material o pedile a la IA un primer resumen con tarjetas, quiz y preguntas de oral. Lo que genere queda marcado como "Agregado por IA".</span><div class="btnrow"><a class="btn ghost sm" href="#/cargar">Cargar material</a><button class="btn sm" data-act="gen-tema" data-id="${id}">${I.sparkle} Generar con IA</button></div><div id="gen-out" class="small" style="color:var(--accent)"></div></section>` : ''}
     <article class="col" style="gap:14px">
@@ -385,6 +387,7 @@ ROUTES.tema = (id) => {
       <div class="card" style="padding:4px 16px">${it.oral.map((o) => `<details class="check" style="display:block"><summary style="font-weight:500;cursor:pointer;list-style-position:outside">${esc(o.q)}</summary><ul style="margin:8px 0 0;padding-left:20px;color:var(--ink2);font-size:14px;line-height:1.5">${(o.guia || []).map((g) => `<li>${esc(g)}</li>`).join('')}</ul></details>`).join('')}</div></section>` : ''}
     <section class="card col" style="gap:10px">
       <span class="kicker">Con IA (necesita internet)</span>
+      ${barraIA()}
       <div class="btnrow">
         <button class="btn ghost sm" data-act="ia-tema" data-id="${id}" data-modo="profundizar">Explicame mejor</button>
         <button class="btn ghost sm" data-act="ia-tema" data-id="${id}" data-modo="ejemplo">Dame un ejemplo</button>
@@ -919,6 +922,10 @@ ROUTES.ajustes = () => {
       <label class="lbl" for="gk">Clave</label>
       <input id="gk" type="password" autocomplete="off" value="${esc(st.geminiKey)}" placeholder="Pegá tu clave">
       <div class="row"><button class="btn sm" data-act="save-key">Guardar y probar</button><span class="small muted grow" id="gk-out">${st.geminiModel ? 'Modelo: ' + esc(st.geminiModel) : ''}</span></div>
+      ${barraIA()}
+      <label class="lbl" for="lim">Pedidos gratis por día (aproximado)</label>
+      <input id="lim" type="text" inputmode="numeric" data-act="set" data-k="limiteIA" value="${esc(st.limiteIA || 250)}">
+      <p class="small muted" style="line-height:1.5">Google no informa cuánto cupo te queda: la app cuenta tus pedidos de hoy y avisa cuando Gemini responde que se terminó. Si ves que se corta antes o después, ajustá el número. El cupo se renueva a la medianoche de California (las ${horaRenovacion()} en tu hora).</p>
     </section>
     <section class="card col" style="gap:10px">
       <b>Voz</b>
@@ -1317,6 +1324,89 @@ ROUTES.graficos = () => {
   for (const [id, ref] of TEMAS) for (const b of ref.tema.bloques || []) if (b.src === 'grafico' && !donde[b.id]) donde[b.id] = id;
   view.innerHTML = Object.keys(DIAGRAMS).filter((k) => donde[k]).map((k) => `<section class="card col" style="gap:8px">${renderDiagram(k)}<a class="btn ghost sm" style="white-space:normal;height:auto;min-height:40px;padding:8px 14px;text-align:center" href="#/tema/${donde[k]}">Ver el tema: ${esc(TEMAS.get(donde[k]).tema.nombre)}</a></section>`).join('');
 };
+
+// ---------- Consumo de IA ----------
+const diaPT = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Los_Angeles' }).format(new Date());
+function uso() {
+  const u = state.settings.uso;
+  if (!u || u.dia !== diaPT()) state.settings.uso = { dia: diaPT(), pedidos: 0, tokens: 0, agotado: false };
+  return state.settings.uso;
+}
+function horaRenovacion() {
+  // El cupo diario gratuito de Gemini se renueva a la medianoche del Pacífico.
+  const ahora = new Date();
+  for (let h = 1; h <= 25; h++) {
+    const t = new Date(ahora.getTime() + h * 3600000);
+    const pt = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Los_Angeles', hour: 'numeric', hourCycle: 'h23' }).format(t);
+    if (+pt === 0) { t.setMinutes(0, 0, 0); return t.toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' }); }
+  }
+  return '';
+}
+G.onUsage((e) => {
+  const u = uso();
+  if (e.agotado) u.agotado = true; else { u.pedidos++; u.tokens += e.tokens || 0; }
+  save('settings');
+  for (const el of document.querySelectorAll('[data-uso]')) el.outerHTML = barraIA();
+});
+function barraIA() {
+  if (!state.settings.geminiKey) return '';
+  const u = uso();
+  const lim = +state.settings.limiteIA || 250;
+  const pct = u.agotado ? 100 : Math.min(100, (u.pedidos / lim) * 100);
+  const col = u.agotado || pct > 90 ? '#9A1B1B' : pct > 70 ? 'var(--warn-line)' : 'var(--ok)';
+  return `<div data-uso class="col" style="gap:4px;width:100%"><div class="row small" style="gap:8px"><span class="grow muted">${u.agotado ? `Cupo gratis de IA agotado por hoy · se renueva a las ${horaRenovacion()}` : `IA hoy: ${u.pedidos} de ~${lim} pedidos gratis`}</span><span class="muted">${u.agotado ? '' : `queda ~${Math.max(0, lim - u.pedidos)}`}</span></div><span class="pbar"><i style="width:${pct}%;background:${col}"></i></span></div>`;
+}
+
+// ---------- Preguntas rápidas ----------
+const STOP = new Set('que como para cual cuales donde cuando porque sobre entre esta este esto estos estas tiene tienen hace hacen desde hasta segun ser son una unos unas los las del con por mas pero sin'.split(' '));
+const palabrasClave = (q) => (q.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').match(/[a-z0-9+]{2,}/g) || []).filter((w) => !STOP.has(w) && (w.length > 2 || /^[a-z]$|^r$|^i$/.test(w)));
+function textoTema(t) {
+  return [...(t.bloques || []), ...(state.extra[t.id] || [])].map((b) => b.md || (b.src === 'grafico' && DIAGRAMS[b.id] ? DIAGRAMS[b.id].titulo + '. ' + DIAGRAMS[b.id].uso : '')).join('\n\n');
+}
+function buscarLocal(q, temas) {
+  const ks = palabrasClave(q);
+  const res = [];
+  for (const t of temas) {
+    for (const o of plain(textoTema(t)).split(/(?<=[.!?])\s+/)) {
+      const n = o.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+      const score = ks.reduce((a, k) => a + (n.includes(k) ? (k.length > 3 ? 2 : 1) : 0), 0);
+      if (score > 1) res.push({ t, o, score });
+    }
+  }
+  return res.sort((a, b) => b.score - a.score).slice(0, 4);
+}
+function temasRelevantes(q, n = 3) {
+  const ks = palabrasClave(q);
+  return temasDe(materiaActual()).map((t) => { const n2 = (t.nombre + ' ' + textoTema(t)).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, ''); return { t, s: ks.reduce((a, k) => a + (n2.split(k).length - 1) * (t.nombre.toLowerCase().includes(k) ? 3 : 1), 0) }; }).filter((x) => x.s > 0).sort((a, b) => b.s - a.s).slice(0, n).map((x) => x.t);
+}
+function panelPregunta(temaId) {
+  return `<section class="card col" style="gap:8px">
+    <label class="lbl" for="pq">${temaId ? 'Preguntá algo de este tema' : 'Preguntá algo de la materia'}</label>
+    <div class="row" style="gap:8px"><input id="pq" type="text" placeholder="${temaId ? 'Ej: ¿qué significa I o R en la tabla?' : 'Ej: ¿qué diferencia hay entre BCG y GE-McKinsey?'}" enterkeyhint="send" style="flex:1"><button class="btn sm" data-act="preguntar" data-id="${temaId || ''}">Preguntar</button></div>
+    <div id="pq-out" class="col" style="gap:8px"></div>
+  </section>`;
+}
+let ultimaRespuesta = null;
+async function preguntar(temaId) {
+  const q = ($('#pq').value || '').trim();
+  const out = $('#pq-out');
+  if (!q) { toast('Escribí tu pregunta.'); return; }
+  const temas = temaId ? [TEMAS.get(temaId).tema] : temasRelevantes(q);
+  const puedeIA = (state.settings.geminiKey || state.settings.groqKey || state.settings.openrouterKey) && navigator.onLine;
+  if (!puedeIA) {
+    const r = buscarLocal(q, temas.length ? temas : temasDe(materiaActual()));
+    out.innerHTML = `<span class="small muted">Sin conexión: te muestro lo que encontré en el material.</span>${r.length ? r.map((x) => `<div class="small" style="line-height:1.5"><a href="#/tema/${x.t.id}" style="font-weight:600;color:var(--accent-ink)">${esc(x.t.nombre)}</a>: ${esc(x.o)}</div>`).join('') : '<span class="small">No encontré nada parecido. Probá con otras palabras.</span>'}`;
+    return;
+  }
+  out.innerHTML = `<div class="row small muted"><span class="spinner"></span><span>Pensando...</span></div>`;
+  try {
+    const ctx = temas.map((t) => `### ${t.nombre}\n${textoTema(t)}`).join('\n\n').slice(0, 30000);
+    const ans = await G.generate(state.settings, { temperature: 0.3, parts: [{ text: `Sos el tutor de un alumno que rinde hoy el final oral de "${materiaActual().nombre}". Respondé su pregunta de forma directa y breve (entre 2 y 8 oraciones, o una lista corta si ayuda), en español rioplatense, basándote primero en este material del alumno y su cátedra:\n\n${ctx}\n\nSi el material no alcanza, completá con conocimiento general y aclaralo. Si conviene, terminá con una frase de cómo decirlo en el oral.\n\nPregunta: ${q}` }] });
+    ultimaRespuesta = { q, ans, temaId: temaId || (temas[0] && temas[0].id) };
+    out.innerHTML = `<div class="ia"><span class="ia-h">Respuesta</span><div class="prose">${md(ans)}</div></div>
+      <div class="btnrow">${ultimaRespuesta.temaId ? `<button class="btn ghost sm" data-act="guardar-respuesta">Guardar en ${temaId ? 'el tema' : 'el tema ' + esc(TEMAS.get(ultimaRespuesta.temaId).tema.nombre.slice(0, 30))}</button>` : ''}${!temaId && temas.length ? temas.map((t) => `<a class="btn ghost sm" href="#/tema/${t.id}">${esc(t.nombre.slice(0, 28))}</a>`).join('') : ''}</div>`;
+  } catch (e) { out.innerHTML = `<span class="small" style="color:#9A1B1B">${esc(e.message)}</span>`; }
+}
 
 // ---------- Preguntas nuevas ----------
 function vecesVista(itemId) { let n = 0; for (const h of state.history) if (h.itemId === itemId) n++; return n; }
@@ -1789,6 +1879,8 @@ document.addEventListener('click', async (ev) => {
     case 'aceptar-material': aceptarMaterial(); break;
     case 'nm-ia': crearMateria(true); break;
     case 'go': location.hash = el.dataset.href; break;
+    case 'preguntar': preguntar(el.dataset.id); break;
+    case 'guardar-respuesta': if (ultimaRespuesta) { const r = ultimaRespuesta; const bid = 'p' + Date.now().toString(36); (state.extra[r.temaId] = state.extra[r.temaId] || []).push({ id: bid, temaId: r.temaId, src: 'ia', titulo: 'Pregunta: ' + r.q.slice(0, 80), md: r.ans, fecha: Date.now() }); save('extra'); toast('Guardado en el tema'); ultimaRespuesta = null; el.disabled = true; } break;
     case 'renovar': {
       if (!state.settings.geminiKey && !state.settings.groqKey && !state.settings.openrouterKey) { toast('Hace falta la clave de Gemini (Más › Ajustes).'); break; }
       if (!navigator.onLine) { toast('Necesitás internet para generar preguntas nuevas.'); break; }
@@ -1887,6 +1979,8 @@ document.addEventListener('click', async (ev) => {
     case 'nm-manual': crearMateria(false); break;
   }
 });
+
+document.addEventListener('keydown', (ev) => { if (ev.key === 'Enter' && ev.target.id === 'pq') { ev.preventDefault(); const b = document.querySelector('[data-act="preguntar"]'); if (b) b.click(); } });
 
 document.addEventListener('change', async (ev) => {
   const el = ev.target;

@@ -4,6 +4,10 @@ const FALLBACK_MODELS = ['gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-2.5-fla
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// Registro de uso de la IA (para la barra de consumo).
+let usageHook = () => {};
+export function onUsage(f) { usageHook = f; }
+
 export class GeminiError extends Error {
   constructor(msg, status) { super(msg); this.status = status; }
 }
@@ -23,6 +27,7 @@ async function call(key, path, init = {}, tries = 6, onWait) {
     let body = {};
     try { body = await res.json(); } catch (e) {}
     const msg = (body.error && body.error.message) || res.statusText;
+    if (res.status === 429 && i === tries - 1) { try { usageHook({ agotado: true }); } catch (e) {} }
     if (res.status === 429 || res.status === 503 || res.status === 500) {
       // Respetar el tiempo de espera que indica la API, si viene.
       let wait = 15000 * (i + 1);
@@ -116,6 +121,7 @@ async function generateInteractions(settings, model, { parts, system, json, temp
   if (system) body.system_instruction = system;
   const res = await call(settings.geminiKey, '/v1beta/interactions', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }, 6, onWait);
   const data = await res.json();
+  try { usageHook({ tokens: data.usage?.total_tokens || 0 }); } catch (e) {}
   const outs = (data.steps || data.outputs || []).filter((s) => !s.type || s.type === 'model_output').flatMap((s) => s.content || [s]);
   const text = outs.filter((c) => c.type === 'text' || c.text).map((c) => c.text || '').join('');
   if (!text) throw new GeminiError('Gemini devolvió una respuesta vacía.', 0);
@@ -137,6 +143,7 @@ async function generateGemini(settings, { parts, system, json = false, temperatu
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
       }, 6, onWait);
       const data = await res.json();
+      try { usageHook({ tokens: data.usageMetadata?.totalTokenCount || 0 }); } catch (e) {}
       const text = ((data.candidates || [])[0]?.content?.parts || []).map((p) => p.text || '').join('');
       if (!text) throw new GeminiError('Gemini devolvió una respuesta vacía.', 0);
       if (!json) return text;
@@ -218,6 +225,7 @@ export async function speak(settings, turns, { voices, style, onWait } = {}) {
       const data = await res.json();
       const blocks = (data.steps || []).filter((s) => s.type === 'model_output').flatMap((s) => s.content || []).filter((c) => c.type === 'audio' && c.data);
       if (!blocks.length) throw new GeminiError('Sin audio en la respuesta', 0);
+      try { usageHook({ tokens: 0, tts: true }); } catch (e) {}
       const parts = blocks.map((b) => readWav(b64ToBytes(b.data)));
       return { pcm: parts.map((p) => p.pcm), rate: parts[0].rate, model };
     } catch (e) { lastErr = e; if (e.status && e.status !== 404 && e.status !== 400) { if (e.status === 429) continue; } }
