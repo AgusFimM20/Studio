@@ -8,7 +8,7 @@ import * as player from './player.js';
 import * as sync from './sync.js';
 import { DIAGRAMS, renderDiagram } from './diagrams.js';
 
-export const VERSION = '0.5.4';
+export const VERSION = '0.5.5';
 const $ = (sel, el = document) => el.querySelector(sel);
 const view = $('#view');
 
@@ -268,7 +268,10 @@ ROUTES.hoy = () => {
   const sp = sprintActivo(m);
   const pool = sp ? temasDe(m).filter((t) => sp.temas.includes(t.id)) : temasDe(m);
   const plan = [...pool].filter((t) => estado(t.id) !== 'aprendido' || aRepasar(t.id)).sort((a, b) => prioridad(b) - prioridad(a)).slice(0, porDia);
-    view.innerHTML = `
+    const ls = state.settings.lastSync;
+  const hace = ls ? (() => { const mi = Math.round((Date.now() - ls) / 60000); return mi < 1 ? 'recién' : mi < 60 ? `hace ${mi} min` : mi < 1440 ? `hace ${Math.round(mi / 60)} h` : new Date(ls).toLocaleDateString('es-AR'); })() : 'nunca';
+  view.innerHTML = `
+    ${state.settings.sbUrl ? `<div class="row card" style="padding:8px 8px 8px 14px;gap:10px"><span class="small muted grow" id="sync-hoy">Sincronizado ${hace}</span><button class="btn sm" data-act="sb-sync-hoy">${I.refresh} Sincronizar ahora</button></div>` : ''}
     ${selectorMaterias()}
     <section class="card dark col" style="gap:12px">
       <div class="row" style="justify-content:space-between">
@@ -1741,6 +1744,12 @@ document.addEventListener('click', async (ev) => {
         out.textContent = 'Sesión iniciada. Sincronizando...';
         await sync.syncNow(); await loadContent(); out.textContent = 'Listo: sincronizado.';
       } catch (e) { out.textContent = e.message; }
+      break;
+    }
+    case 'sb-sync-hoy': {
+      const out = $('#sync-hoy'); el.disabled = true; el.classList.add('spin'); if (out) out.textContent = 'Sincronizando...';
+      try { await sync.syncNow(); await loadContent(); toast('Listo: sincronizado'); route(); }
+      catch (e) { if (out) out.textContent = e.message; el.disabled = false; }
       break;
     }
     case 'sb-sync': { const out = $('#sb-out'); out.textContent = 'Sincronizando...'; try { await sync.syncNow(); await loadContent(); out.textContent = 'Listo: sincronizado.'; } catch (e) { out.textContent = e.message; } break; }
