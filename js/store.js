@@ -43,7 +43,7 @@ export const state = {
   audios: {},     // temaId -> { fecha, dur, size, estilo } (los blobs van aparte, en 'audio:<id>')
   sprints: [],    // [{ id, inicio, fin, objetivo, temas:[], cerrado, retro, t }]
   tomb: {},       // ids borrados (para que la sincronización no los reviva)
-  settings: { geminiKey: '', geminiModel: '', voice: '', rate: 1, pausas: true, audioEstilo: 'narrador', vozA: 'Kore', vozB: 'Puck', groqKey: '', openrouterKey: '', sbUrl: '', sbAnon: '', sbEmail: '' },
+  settings: { geminiKey: '', geminiModel: '', voice: '', rate: 1, pausas: false, audioEstilo: 'narrador', vozA: 'Kore', vozB: 'Puck', groqKey: '', openrouterKey: '', sbUrl: '', sbAnon: '', sbEmail: '' },
 };
 
 const BLOCKS = ['progress', 'srs', 'history', 'extra', 'extraItems', 'audios', 'sprints', 'tomb', 'settings'];

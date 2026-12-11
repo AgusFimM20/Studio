@@ -8,7 +8,7 @@ import * as player from './player.js';
 import * as sync from './sync.js';
 import { DIAGRAMS, renderDiagram } from './diagrams.js';
 
-export const VERSION = '0.5.6';
+export const VERSION = '0.5.7';
 const $ = (sel, el = document) => el.querySelector(sel);
 const view = $('#view');
 
@@ -630,13 +630,36 @@ ROUTES.feynman = (id) => {
 };
 
 // ---------- Escuchar ----------
+// Quita oraciones que repiten casi lo mismo (por ejemplo, una definición que está en tus apuntes y también en lo completado por IA).
+function sinRepetir(textos) {
+  const vistos = [];
+  const clave = (o) => new Set(o.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').match(/[a-zñ]{4,}/g) || []);
+  const parecido = (a, b) => { if (!a.size || !b.size) return 0; let n = 0; for (const w of a) if (b.has(w)) n++; return n / Math.min(a.size, b.size); };
+  return textos.map((txt) => {
+    const oraciones = txt.match(/[^.!?]+[.!?]*/g) || [txt];
+    const quedan = [];
+    for (const o of oraciones) {
+      const k = clave(o);
+      if (k.size >= 3 && vistos.some((v) => parecido(k, v) >= 0.7)) continue;
+      if (k.size) vistos.push(k);
+      quedan.push(o.trim());
+    }
+    return quedan.join(' ');
+  });
+}
+
 function segmentosTema(id, conPausas) {
   const ref = TEMAS.get(id);
   if (!ref) return [];
   const t = ref.tema;
-  const segs = [{ text: `${t.nombre}.`, kind: 'titulo', pause: 0.6 }];
-  for (const b of t.bloques || []) segs.push({ text: (b.md || '').startsWith('Este tema está en el programa') ? plain(b.md.replace(/^Este tema está en el programa y no aparece en tus apuntes\.\s*/, '')) : b.src === 'grafico' ? (DIAGRAMS[b.id] ? `${DIAGRAMS[b.id].titulo}. ${DIAGRAMS[b.id].uso}` : '') : plain(b.md), kind: b.src === 'ia' ? 'ia' : 'texto', pause: 0.4 });
-  for (const b of state.extra[id] || []) segs.push({ text: plain(b.md), kind: 'texto', pause: 0.4 });
+  const crudos = [];
+  for (const b of t.bloques || []) {
+    if (b.src === 'grafico') { if (DIAGRAMS[b.id]) crudos.push(`${DIAGRAMS[b.id].titulo}. ${DIAGRAMS[b.id].uso}`); continue; }
+    crudos.push(plain((b.md || '').replace(/^Este tema está en el programa y no aparece en tus apuntes\.\s*/, '').replace(/^"[^"]*" figura como título, sin desarrollo\.\s*/, '')));
+  }
+  for (const b of state.extra[id] || []) crudos.push(plain(b.md));
+  const segs = [{ text: `${t.nombre}.`, kind: 'titulo', pause: 0.8 }];
+  for (const txt of sinRepetir(crudos)) if (txt.trim()) segs.push({ text: txt, kind: 'texto', pause: 0.4 });
   if (conPausas) {
     for (const o of items(id).oral.slice(0, 2)) {
       segs.push({ text: `Pregunta. ${o.q} Respondé en voz alta.`, kind: 'pregunta', pause: 12 });
@@ -657,7 +680,10 @@ function escucharUnidad(uid) {
   const u = materiaActual().unidades.find((x) => x.id === uid);
   if (!u) return;
   player.setRate(state.settings.rate || 1);
-  player.play(`Unidad ${u.num}: ${u.nombre}`, u.temas.map((t) => ({ id: t.id, title: t.nombre })));
+  u.temas.forEach((t) => setEstado(t.id, 'visto', true));
+  // Todos con voz natural: uno tras otro. Si no, una sola lectura continua de la unidad entera.
+  if (u.temas.every((t) => state.audios[t.id])) player.play(`Unidad ${u.num}: ${u.nombre}`, u.temas.map((t) => ({ id: t.id, title: t.nombre })));
+  else player.play(`Unidad ${u.num}: ${u.nombre}`, [{ id: 'unidad:' + u.id, title: `Unidad ${u.num}: ${u.nombre}` }]);
 }
 
 async function descargarUnidad(uid, btn) {
@@ -704,9 +730,15 @@ function escucharRepaso(min = 20) {
 
 player.configure({
   getBlob: async (id) => { try { const a = await kv.get('audio:' + id); return a ? a.blob : null; } catch (e) { return null; } },
-  hasBlob: (id) => !!state.audios[id],
-  getSegments: (id) => segmentosTema(id, state.settings.pausas),
-  onItem: (id) => setEstado(id, 'visto', true),
+  hasBlob: (id) => !id.startsWith('unidad:') && !!state.audios[id],
+  getSegments: (id) => {
+    if (id.startsWith('unidad:')) {
+      const u = materiaActual().unidades.find((x) => x.id === id.slice(7));
+      return [{ text: `Unidad ${u.num}. ${u.nombre}.`, kind: 'titulo', pause: 1 }, ...u.temas.flatMap((t) => [...segmentosTema(t.id, false), { text: '', kind: 'texto', pause: 1.2 }])];
+    }
+    return segmentosTema(id, state.settings.pausas);
+  },
+  onItem: (id) => { if (!id.startsWith('unidad:')) setEstado(id, 'visto', true); },
 });
 
 // ---------- Audios con voz natural (Gemini) ----------
@@ -1848,6 +1880,7 @@ window.addEventListener('offline', renderTop);
   const fechas = state.settings.fechas || {};
   for (const m of MATERIAS) if (fechas[m.id]) m.examen = { ...(m.examen || {}), fecha: fechas[m.id] };
   if (!state.settings.materia && MATERIAS[0]) state.settings.materia = MATERIAS[0].id;
+  if (!state.settings.pausasV2) { state.settings.pausas = false; state.settings.pausasV2 = true; save('settings'); }
   tts.setOptions({ voice: state.settings.voice, rate: state.settings.rate });
   await route();
   registerSW();

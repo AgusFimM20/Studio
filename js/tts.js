@@ -69,6 +69,7 @@ export function play(title, segments) {
   queue = [];
   for (const s of segments) {
     const chunks = split(s.text || '');
+    if (!String(s.text || '').trim()) { if (queue.length) queue[queue.length - 1].pause = (queue[queue.length - 1].pause || 0) + (s.pause || 0); continue; }
     chunks.forEach((c, i) => queue.push({ text: c, kind: s.kind || 'texto', pause: i === chunks.length - 1 ? (s.pause || 0) : 0 }));
   }
   idx = 0;
