@@ -8,7 +8,7 @@ import * as player from './player.js';
 import * as sync from './sync.js';
 import { DIAGRAMS, renderDiagram } from './diagrams.js';
 
-export const VERSION = '0.6.4';
+export const VERSION = '0.6.5';
 const $ = (sel, el = document) => el.querySelector(sel);
 const view = $('#view');
 
@@ -69,7 +69,7 @@ function setEstado(temaId, est, auto = false) {
 }
 
 function quizRatio(temaId, n = 6) {
-  const h = state.history.filter((x) => x.temaId === temaId && (x.tipo === 'quiz' || x.tipo === 'oral')).slice(-n);
+  const h = state.history.filter((x) => x.temaId === temaId && (x.tipo === 'quiz' || x.tipo === 'oral' || x.tipo === 'rapido')).slice(-n);
   if (!h.length) return null;
   return h.reduce((a, x) => a + (x.ok ? 1 : 0), 0) / h.length;
 }
@@ -221,7 +221,7 @@ function renderTop() {
 
 function renderNav(route) {
   const base = route.split('/')[0];
-  const map = { resumen: 'temario', leer: 'temario', materias: 'mas', graficos: 'practicar', tema: 'temario', quiz: 'practicar', repaso: 'practicar', oral: 'practicar', feynman: 'practicar', ensayo: 'temario', sprint: 'hoy', cargar: 'mas', ajustes: 'mas', materia: 'mas' };
+  const map = { rapido: 'practicar', resumen: 'temario', leer: 'temario', materias: 'mas', graficos: 'practicar', tema: 'temario', quiz: 'practicar', repaso: 'practicar', oral: 'practicar', feynman: 'practicar', ensayo: 'temario', sprint: 'hoy', cargar: 'mas', ajustes: 'mas', materia: 'mas' };
   const cur = map[base] || base;
   $('#tabbar').innerHTML = TABS.map((t) => `<a href="#/${t.r}" class="${cur === t.r ? 'on' : ''}">${t.i}${t.n}</a>`).join('');
   $('#sidebar').innerHTML = `<span class="brand">Studio</span>
@@ -331,6 +331,7 @@ ROUTES.temario = () => {
       <b>Recorrido completo</b>
       <span class="small muted" style="line-height:1.5">Leés cada unidad tema por tema con la flecha. Al terminar cada unidad, test${parciales(m).length ? '; al cerrar cada parcial, test del parcial' : ''}; al final, test de todo el programa.</span>
       <div class="btnrow"><a class="btn sm" href="#/leer/${(ultimaLectura(m) || {}).u || m.unidades[0].id}/${(ultimaLectura(m) || {}).i || 0}">${ultimaLectura(m) ? 'Seguir donde quedé' : 'Empezar por la Unidad ' + m.unidades[0].num}</a>${parciales(m).map((p, k) => `<a class="btn ghost sm" href="#/quiz/parcial/${k}">Test ${esc(p.nombre.toLowerCase())}</a>`).join('')}<a class="btn ghost sm" href="#/quiz/total">Test final (I a V)</a><a class="btn ghost sm" href="#/resumen">${I.book} Apuntes completos</a></div>
+      <a class="btn block" href="#/rapido/${m.unidades[0].id}">${I.bolt} Repaso rápido: lo central de cada tema, unidad por unidad</a>
       <button class="btn ghost sm" data-act="renovar" data-modo="total" data-id="">${I.sparkle} Nuevas preguntas</button><span class="small" id="renovar-out" style="color:var(--accent)">${esc(renovarEstado)}</span>
     </section>
     <div class="filters">${F.map(([k, n]) => `<button class="fbtn ${filtro === k ? 'on' : ''}" data-act="filtro" data-v="${k}">${n}</button>`).join('')}</div>
@@ -343,7 +344,7 @@ ROUTES.temario = () => {
         <button class="unit-h" data-act="toggle-unit" data-id="${u.id}" aria-expanded="${!!isOpen}">
           <span class="num">${esc(u.num)}</span><span class="name">${esc(u.nombre)}</span><span class="cnt" style="color:${ap === u.temas.length ? 'var(--ok)' : 'var(--muted)'}">${ap}/${u.temas.length}</span>
         </button>
-        ${isOpen && filtro === 'todos' ? `<div class="btnrow" style="padding:4px 14px 10px"><a class="btn sm" href="#/leer/${u.id}/0">${I.play} Leer la unidad completa</a><a class="btn ghost sm" href="#/quiz/unidad/${u.id}">Test de la unidad</a><button class="btn ghost sm" data-act="listen-unidad" data-id="${u.id}">${I.play} Escuchar</button></div>` : ''}
+        ${isOpen && filtro === 'todos' ? `<div class="btnrow" style="padding:4px 14px 10px"><a class="btn sm" href="#/leer/${u.id}/0">${I.play} Leer la unidad completa</a><a class="btn ghost sm" href="#/rapido/${u.id}">Repaso rápido</a><a class="btn ghost sm" href="#/quiz/unidad/${u.id}">Test de la unidad</a><button class="btn ghost sm" data-act="listen-unidad" data-id="${u.id}">${I.play} Escuchar</button></div>` : ''}
         ${isOpen ? ts.map((t) => `<a class="topic" href="#/tema/${t.id}">${iconoTema(t)}<span class="tn">${esc(t.nombre)}</span>${aRepasar(t.id) ? `<span class="tag warn">${Math.round((quizRatio(t.id) ?? 0) * 100)}% último</span>` : t.enApuntes === false && estado(t.id) === 'pendiente' ? '<span class="tag warn">Falta en apuntes</span>' : (state.extra[t.id] || []).length ? '<span class="tag acc">+ material</span>' : ''}</a>`).join('') : ''}
       </section>`;
     }).join('')}
@@ -425,13 +426,14 @@ ROUTES.practicar = () => {
   const due = dueCards(m);
   view.innerHTML = `
     <a class="card row" href="#/repaso"><span class="playbtn">${I.cards}</span><span class="col grow" style="gap:2px"><b>Repaso del día</b><span class="small muted">${due.length} tarjetas · repaso espaciado (FSRS)</span></span></a>
+    <a class="card row" href="#/rapido/${m?.unidades[0].id}"><span class="playbtn">${I.bolt}</span><span class="col grow" style="gap:2px"><b>Repaso rápido por unidad</b><span class="small muted">Una pregunta central por tema, como en el oral</span></span></a>
     <a class="card row" href="#/quiz/rapido"><span class="playbtn">${I.bolt}</span><span class="col grow" style="gap:2px"><b>Quiz rápido</b><span class="small muted">5 preguntas de opción múltiple, temas flojos primero</span></span></a>
     <a class="card row" href="#/oral/final"><span class="playbtn">${I.clock}</span><span class="col grow" style="gap:2px"><b>Simulacro de final oral</b><span class="small muted">6 preguntas de todas las unidades, con cronómetro</span></span></a>
     <a class="card row" href="#/oral/practica"><span class="playbtn">${I.q}</span><span class="col grow" style="gap:2px"><b>Práctica de oral</b><span class="small muted">Preguntas sueltas con puntos clave</span></span></a>
     <a class="card row" href="#/feynman"><span class="playbtn">${I.mic}</span><span class="col grow" style="gap:2px"><b>Explicalo vos</b><span class="small muted">Explicás un tema y ves qué te faltó</span></span></a>
     <a class="card row" href="#/graficos"><span class="playbtn">${I.book}</span><span class="col grow" style="gap:2px"><b>Matrices y modelos</b><span class="small muted">Todos los gráficos con para qué se usa cada uno</span></span></a>
     <section class="col" style="gap:8px"><span class="kicker">Por unidad</span>
-      ${(m?.unidades || []).map((u) => `<div class="card row" style="padding:12px 14px"><span class="grow" style="font-weight:600">${esc(u.num)} · ${esc(u.nombre)}</span><a class="btn ghost sm" href="#/quiz/unidad/${u.id}">Quiz</a><a class="btn ghost sm" href="#/oral/unidad/${u.id}">Oral</a></div>`).join('')}
+      ${(m?.unidades || []).map((u) => `<div class="card row" style="padding:12px 14px;flex-wrap:wrap"><span class="grow" style="font-weight:600">${esc(u.num)} · ${esc(u.nombre)}</span><a class="btn ghost sm" href="#/rapido/${u.id}">Rápido</a><a class="btn ghost sm" href="#/quiz/unidad/${u.id}">Quiz</a><a class="btn ghost sm" href="#/oral/unidad/${u.id}">Oral</a></div>`).join('')}
     </section>`;
 };
 
@@ -1481,6 +1483,56 @@ Devolvé SOLO JSON: {"quiz":[{"q":"","ops":["","","",""],"ok":0,"exp":"por qué 
   if (session && session.kind === 'quiz') { session = null; route(); }
 }
 
+// ---------- Repaso rápido: lo central de cada tema ----------
+function centralDe(t) {
+  if (t.central) return t.central;
+  const o = items(t.id).oral[0];
+  return o ? { q: o.q, a: (o.guia || []).join('. ') + '.' } : null;
+}
+ROUTES.rapido = (uid, soloIds) => {
+  const m = materiaActual();
+  const unidades = uid === 'todo' ? m.unidades : m.unidades.filter((u) => u.id === uid);
+  if (!session || session.kind !== 'rapido' || session.key !== location.hash) {
+    let temas = unidades.flatMap((u) => u.temas).filter((t) => centralDe(t));
+    if (soloIds) { const set = new Set(soloIds.split(',')); temas = temas.filter((t) => set.has(t.id)); }
+    session = { kind: 'rapido', key: location.hash, uid, list: temas.map((t) => t.id), i: 0, shown: false, res: {}, start: Date.now() };
+  }
+  const s = session;
+  const u0 = unidades[0];
+  top = { kicker: 'Repaso rápido · lo central de cada tema', title: uid === 'todo' ? 'Todas las unidades' : `Unidad ${u0?.num}: ${u0?.nombre}`, back: '#/temario', small: true };
+  if (!s.list.length) { view.innerHTML = '<div class="empty">No hay temas para repasar acá.</div>'; return; }
+  if (s.i >= s.list.length) {
+    const no = s.list.filter((id) => s.res[id] === 0), medio = s.list.filter((id) => s.res[id] === 1);
+    const si = s.list.length - no.length - medio.length;
+    const ui = m.unidades.findIndex((x) => x.id === uid);
+    const sig = uid !== 'todo' && ui >= 0 && ui < m.unidades.length - 1 ? m.unidades[ui + 1] : null;
+    const lista = (ids, tit) => ids.length ? `<section class="col" style="gap:8px"><span class="kicker">${tit}</span><div class="card" style="padding:4px 0">${ids.map((id) => `<a class="topic" href="#/tema/${id}" style="border-top:none">${iconoTema(TEMAS.get(id).tema)}<span class="tn">${esc(TEMAS.get(id).tema.nombre)}</span></a>`).join('')}</div></section>` : '';
+    view.innerHTML = `<div class="card col" style="gap:8px;text-align:center;padding:24px"><span class="kicker">Resultado</span><span class="timer">${si} de ${s.list.length}</span><span class="muted small">temas que sabías · ${Math.max(1, Math.round((Date.now() - s.start) / 60000))} min</span></div>
+      ${lista(no, 'No los sabías: releelos')}${lista(medio, 'Más o menos')}
+      <div class="col" style="gap:8px">
+        ${no.length + medio.length ? `<a class="btn block" href="#/rapido/${uid}/${[...no, ...medio].join(',')}">Repetir solo los que fallé (${no.length + medio.length})</a>` : ''}
+        ${sig ? `<a class="btn ${no.length + medio.length ? 'ghost' : ''} block" href="#/rapido/${sig.id}">Seguir con la Unidad ${esc(sig.num)}</a>` : ''}
+        <button class="btn ghost block" data-act="again">Hacerlo de nuevo</button>
+      </div>`;
+    return;
+  }
+  const t = TEMAS.get(s.list[s.i]).tema;
+  const c = centralDe(t);
+  const uT = TEMAS.get(t.id).unidad;
+  view.innerHTML = `
+    <div class="row"><div class="bar grow">${s.list.map((id, k) => `<span style="background:${k < s.i ? (s.res[id] === 2 ? 'var(--ok)' : s.res[id] === 1 ? 'var(--warn-line)' : '#C0392B') : k === s.i ? 'var(--accent)' : 'var(--line2)'}"></span>`).join('')}</div><span class="small muted">${s.i + 1}/${s.list.length}</span></div>
+    <span class="chip acc" style="align-self:flex-start;height:auto;padding:6px 10px;white-space:normal">Unidad ${esc(uT.num)} · ${esc(t.nombre)}</span>
+    <h2 class="qtitle">${esc(c.q)}</h2>
+    ${s.shown ? `<section class="card col" style="gap:8px"><span class="kicker">Lo central</span><div class="prose" style="font-size:15.5px">${md(c.a)}</div><a href="#/tema/${t.id}" class="small" style="color:var(--accent-ink);font-weight:600">Ver el tema completo</a></section>
+      <span class="small muted" style="text-align:center">¿La sabías?</span>
+      <div class="grid2" style="grid-template-columns:repeat(3,minmax(0,1fr));gap:8px">
+        <button class="btn ghost" style="height:52px;color:#9A1B1B" data-act="rap" data-v="0">No</button>
+        <button class="btn ghost" style="height:52px;color:var(--warn)" data-act="rap" data-v="1">Más o menos</button>
+        <button class="btn" style="height:52px;background:var(--ok)" data-act="rap" data-v="2">Sí</button>
+      </div>` : `<p class="small muted" style="line-height:1.5">Respondé en voz alta o mentalmente, como si te lo preguntara el profesor, y después mirá la respuesta.</p>
+      <button class="btn block" data-act="rap-ver">Ver la respuesta</button>`}`;
+};
+
 // ---------- Recorrido de lectura por unidad ----------
 function ultimaLectura(m) {
   const l = (state.settings.lectura || {})[m.id];
@@ -1912,6 +1964,8 @@ document.addEventListener('click', async (ev) => {
     case 'aceptar-material': aceptarMaterial(); break;
     case 'nm-ia': crearMateria(true); break;
     case 'go': location.hash = el.dataset.href; break;
+    case 'rap-ver': if (session && session.kind === 'rapido') { session.shown = true; route(); } break;
+    case 'rap': if (session && session.kind === 'rapido') { const id = session.list[session.i]; const v = +el.dataset.v; session.res[id] = v; record('rapido', id, id + ':central', v === 2, v); setEstado(id, 'visto', true); session.i++; session.shown = false; route(); } break;
     case 'preguntar': preguntar(el.dataset.id); break;
     case 'guardar-respuesta': if (ultimaRespuesta) { const r = ultimaRespuesta; const bid = 'p' + Date.now().toString(36); (state.extra[r.temaId] = state.extra[r.temaId] || []).push({ id: bid, temaId: r.temaId, src: 'ia', titulo: 'Pregunta: ' + r.q.slice(0, 80), md: r.ans, fecha: Date.now() }); save('extra'); toast('Guardado en el tema'); ultimaRespuesta = null; el.disabled = true; } break;
     case 'renovar': {
