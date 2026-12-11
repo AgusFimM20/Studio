@@ -10,9 +10,20 @@ let mode = null;     // 'audio' | 'tts' | null
 let title = '';
 let playing = false;
 let rate = 1;
-let hooks = { getBlob: async () => null, getSegments: () => [], onItem: () => {} };
+let hooks = { getBlob: async () => null, hasBlob: () => false, getSegments: () => [], onItem: () => {} };
 const listeners = new Set();
 let url = null;
+
+// iPhone: el audio solo arranca si se habilita dentro del toque del usuario.
+const SILENCIO = 'data:audio/wav;base64,UklGRkQDAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YSADAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==';
+let unlocked = false;
+export function unlock() {
+  try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch (e) {}
+  if (unlocked) return;
+  unlocked = true;
+  try { audio.src = SILENCIO; const p = audio.play(); if (p && p.then) p.then(() => audio.pause()).catch(() => {}); } catch (e) {}
+  tts.unlock();
+}
 
 export function configure(h) { hooks = { ...hooks, ...h }; }
 export function onChange(f) { listeners.add(f); return () => listeners.delete(f); }
@@ -54,6 +65,14 @@ async function startItem() {
   if (pos >= queue.length) { playing = false; mode = null; emit(); return; }
   const cur = queue[pos];
   hooks.onItem(cur.id);
+  // Sin audio descargado: arrancar la voz del dispositivo enseguida, sin esperas (iPhone lo exige).
+  if (!hooks.hasBlob(cur.id)) {
+    mode = 'tts';
+    tts.setOptions({ rate });
+    tts.play(cur.title, hooks.getSegments(cur.id));
+    media(); emit();
+    return;
+  }
   const blob = await hooks.getBlob(cur.id);
   if (!playing) return;
   if (blob) {
@@ -61,7 +80,7 @@ async function startItem() {
     url = URL.createObjectURL(blob);
     audio.src = url;
     audio.playbackRate = rate;
-    try { await audio.play(); } catch (e) { playing = false; }
+    try { await audio.play(); } catch (e) { playing = false; emit(); }
   } else {
     mode = 'tts';
     tts.setOptions({ rate });

@@ -20,6 +20,12 @@ if (synth) {
 }
 
 export function supported() { return !!synth; }
+
+// Debe llamarse dentro de un toque del usuario: en iPhone habilita la voz para después.
+export function unlock() {
+  if (!synth) return;
+  try { synth.resume(); const u = new SpeechSynthesisUtterance(' '); u.volume = 0; u.lang = 'es-AR'; synth.speak(u); } catch (e) {}
+}
 export function listVoices() { return loadVoices(); }
 
 const PREF = ['es-AR', 'es-UY', 'es-419', 'es-US', 'es-MX', 'es-CO', 'es-CL', 'es-ES'];
@@ -67,7 +73,7 @@ export function play(title, segments) {
   }
   idx = 0;
   playing = true;
-  speakCurrent();
+  if (synth && (synth.speaking || synth.pending)) { synth.cancel(); setTimeout(speakCurrent, 120); } else speakCurrent();
   emit();
 }
 
@@ -75,6 +81,7 @@ function speakCurrent() {
   if (!playing || !synth) return;
   if (idx >= queue.length) { playing = false; emit(); return; }
   const item = queue[idx];
+  try { synth.resume(); } catch (e) {}
   const u = new SpeechSynthesisUtterance(item.text);
   const v = pickVoice();
   if (v) { u.voice = v; u.lang = v.lang; } else u.lang = 'es-AR';

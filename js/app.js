@@ -8,7 +8,7 @@ import * as player from './player.js';
 import * as sync from './sync.js';
 import { DIAGRAMS, renderDiagram } from './diagrams.js';
 
-export const VERSION = '0.5.5';
+export const VERSION = '0.5.6';
 const $ = (sel, el = document) => el.querySelector(sel);
 const view = $('#view');
 
@@ -341,7 +341,7 @@ ROUTES.temario = () => {
         <button class="unit-h" data-act="toggle-unit" data-id="${u.id}" aria-expanded="${!!isOpen}">
           <span class="num">${esc(u.num)}</span><span class="name">${esc(u.nombre)}</span><span class="cnt" style="color:${ap === u.temas.length ? 'var(--ok)' : 'var(--muted)'}">${ap}/${u.temas.length}</span>
         </button>
-        ${isOpen && filtro === 'todos' ? `<div class="btnrow" style="padding:4px 14px 10px"><a class="btn sm" href="#/leer/${u.id}/0">${I.play} Leer la unidad completa</a><a class="btn ghost sm" href="#/quiz/unidad/${u.id}">Test de la unidad</a></div>` : ''}
+        ${isOpen && filtro === 'todos' ? `<div class="btnrow" style="padding:4px 14px 10px"><a class="btn sm" href="#/leer/${u.id}/0">${I.play} Leer la unidad completa</a><a class="btn ghost sm" href="#/quiz/unidad/${u.id}">Test de la unidad</a><button class="btn ghost sm" data-act="listen-unidad" data-id="${u.id}">${I.play} Escuchar</button></div>` : ''}
         ${isOpen ? ts.map((t) => `<a class="topic" href="#/tema/${t.id}">${iconoTema(t)}<span class="tn">${esc(t.nombre)}</span>${aRepasar(t.id) ? `<span class="tag warn">${Math.round((quizRatio(t.id) ?? 0) * 100)}% último</span>` : t.enApuntes === false && estado(t.id) === 'pendiente' ? '<span class="tag warn">Falta en apuntes</span>' : (state.extra[t.id] || []).length ? '<span class="tag acc">+ material</span>' : ''}</a>`).join('') : ''}
       </section>`;
     }).join('')}
@@ -635,7 +635,7 @@ function segmentosTema(id, conPausas) {
   if (!ref) return [];
   const t = ref.tema;
   const segs = [{ text: `${t.nombre}.`, kind: 'titulo', pause: 0.6 }];
-  for (const b of t.bloques || []) segs.push({ text: b.src === 'grafico' ? (DIAGRAMS[b.id] ? `${DIAGRAMS[b.id].titulo}. ${DIAGRAMS[b.id].uso}` : '') : plain(b.md), kind: b.src === 'ia' ? 'ia' : 'texto', pause: 0.4 });
+  for (const b of t.bloques || []) segs.push({ text: (b.md || '').startsWith('Este tema está en el programa') ? plain(b.md.replace(/^Este tema está en el programa y no aparece en tus apuntes\.\s*/, '')) : b.src === 'grafico' ? (DIAGRAMS[b.id] ? `${DIAGRAMS[b.id].titulo}. ${DIAGRAMS[b.id].uso}` : '') : plain(b.md), kind: b.src === 'ia' ? 'ia' : 'texto', pause: 0.4 });
   for (const b of state.extra[id] || []) segs.push({ text: plain(b.md), kind: 'texto', pause: 0.4 });
   if (conPausas) {
     for (const o of items(id).oral.slice(0, 2)) {
@@ -651,6 +651,39 @@ function palabras(id) { return segmentosTema(id, false).reduce((a, s) => a + s.t
 function escucharTema(id) {
   player.setRate(state.settings.rate || 1);
   player.play(TEMAS.get(id).tema.nombre, [{ id, title: TEMAS.get(id).tema.nombre }]);
+}
+
+function escucharUnidad(uid) {
+  const u = materiaActual().unidades.find((x) => x.id === uid);
+  if (!u) return;
+  player.setRate(state.settings.rate || 1);
+  player.play(`Unidad ${u.num}: ${u.nombre}`, u.temas.map((t) => ({ id: t.id, title: t.nombre })));
+}
+
+async function descargarUnidad(uid, btn) {
+  const u = materiaActual().unidades.find((x) => x.id === uid);
+  const faltan = u.temas.filter((t) => !state.audios[t.id]);
+  if (faltan.length) { toast(`Faltan ${faltan.length} audios de esta unidad. Tocá "Generar todos" primero.`); return; }
+  if (btn) btn.disabled = true;
+  try {
+    const chunks = []; let rate = 0;
+    for (const t of u.temas) {
+      const a = await kv.get('audio:' + t.id);
+      if (!a) continue;
+      const buf = new Uint8Array(await a.blob.arrayBuffer());
+      const dv = new DataView(buf.buffer);
+      const r = dv.getUint32(24, true);
+      if (!rate) rate = r;
+      chunks.push(buf.slice(44));
+      chunks.push(G.silence(1.5, rate));
+    }
+    const blob = G.makeWav(chunks, rate || 24000);
+    const name = `Unidad ${u.num} - ${u.nombre}`.replace(/[^\p{L}\p{N} ._-]/gu, '').slice(0, 70) + '.wav';
+    const file = new File([blob], name, { type: 'audio/wav' });
+    if (navigator.canShare && navigator.canShare({ files: [file] })) { try { await navigator.share({ files: [file], title: name }); return; } catch (e) { if (e.name === 'AbortError') return; } }
+    const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 8000);
+  } catch (e) { toast('No se pudo armar el archivo: ' + e.message); }
+  finally { if (btn) btn.disabled = false; }
 }
 
 function escucharRepaso(min = 20) {
@@ -671,6 +704,7 @@ function escucharRepaso(min = 20) {
 
 player.configure({
   getBlob: async (id) => { try { const a = await kv.get('audio:' + id); return a ? a.blob : null; } catch (e) { return null; } },
+  hasBlob: (id) => !!state.audios[id],
   getSegments: (id) => segmentosTema(id, state.settings.pausas),
   onItem: (id) => setEstado(id, 'visto', true),
 });
@@ -751,6 +785,8 @@ async function compartirAudio(id) {
 
 function refreshEscuchar() { if (location.hash.startsWith('#/escuchar')) ROUTES.escuchar(); }
 
+let escOff = null;
+let escLast = 0;
 ROUTES.escuchar = () => {
   const m = materiaActual();
   top = { kicker: m?.nombre || '', title: 'Escuchar' };
@@ -783,6 +819,7 @@ ROUTES.escuchar = () => {
     ${!state.settings.geminiKey ? `<p class="small muted" style="line-height:1.5">Para descargar audios con voz natural cargá la clave de Gemini en Ajustes. Mientras tanto se usa la voz del dispositivo.</p>` : ''}
     ${(m?.unidades || []).map((u) => `<section class="col" style="gap:0">
       <div class="row" style="padding:8px 0"><span class="kicker grow">${esc(u.num)} · ${esc(u.nombre)}</span>${puedeGenerar && u.temas.some((t) => !state.audios[t.id]) ? `<button class="btn ghost sm" style="height:32px;font-size:12px" data-act="gen-unidad" data-id="${u.id}">Generar todos</button>` : ''}</div>
+      <div class="btnrow" style="padding-bottom:6px"><button class="btn sm" data-act="listen-unidad" data-id="${u.id}">${I.play} Escuchar la unidad entera · ${Math.max(1, Math.round(u.temas.reduce((a, t) => a + (state.audios[t.id] ? state.audios[t.id].dur / 60 : palabras(t.id) / 150), 0)))} min</button>${u.temas.every((t) => state.audios[t.id]) ? `<button class="btn ghost sm" data-act="dl-unidad" data-id="${u.id}">${I.download} Guardar unidad</button>` : ''}</div>
       ${u.temas.map((t) => { const a = state.audios[t.id]; const job = audioJobs.get(t.id); return `<div class="qrow">
         <button class="playbtn" data-act="listen-tema" data-id="${t.id}" aria-label="Escuchar ${esc(t.nombre)}">${I.play}</button>
         <span class="col grow" style="gap:2px"><span style="font-size:15px;font-weight:500">${esc(t.nombre)}</span>
@@ -792,9 +829,9 @@ ROUTES.escuchar = () => {
     </section>`).join('')}
     <p class="small muted" style="line-height:1.5">Los audios con voz natural ocupan unos 10 MB cada uno, quedan en el teléfono y siguen sonando con la pantalla bloqueada. Estilo y voces en Ajustes.</p>`;
   window.scrollTo(0, scroll);
-  let last = 0;
-  const off = player.onChange(() => { const now = Date.now(); if (now - last > 900 && location.hash.startsWith('#/escuchar')) { last = now; ROUTES.escuchar(); } });
-  cleanup = off;
+  if (escOff) escOff();
+  escOff = player.onChange(() => { const now = Date.now(); if (now - escLast > 900 && location.hash.startsWith('#/escuchar')) { escLast = now; ROUTES.escuchar(); } });
+  cleanup = () => { if (escOff) { escOff(); escOff = null; } };
 };
 
 function renderPlayer() {
@@ -1603,6 +1640,7 @@ document.addEventListener('click', async (ev) => {
   if (!el) return;
   const act = el.dataset.act;
   const s = session;
+  if (['listen-tema', 'listen-review', 'listen-unidad', 'tts-toggle', 'pnext', 'speak', 'seek'].includes(act)) player.unlock();
   switch (act) {
     case 'update': ev.preventDefault(); checkUpdate(); break;
     case 'materia': state.settings.materia = el.dataset.id; save('settings'); break;
@@ -1622,6 +1660,8 @@ document.addEventListener('click', async (ev) => {
     case 'rate': { const r = [0.9, 1, 1.15, 1.3, 1.5]; const i = r.indexOf(state.settings.rate); state.settings.rate = r[(i + 1) % r.length]; save('settings'); player.setRate(state.settings.rate); ROUTES.escuchar(); break; }
     case 'pausas': state.settings.pausas = !state.settings.pausas; save('settings'); ROUTES.escuchar(); toast(state.settings.pausas ? 'Pausas para responder activadas' : 'Pausas desactivadas'); break;
     case 'speak': tts.setOptions({ voice: state.settings.voice, rate: state.settings.rate }); tts.play('Lectura', [{ text: el.dataset.text }]); break;
+    case 'listen-unidad': escucharUnidad(el.dataset.id); if (location.hash.startsWith('#/escuchar')) ROUTES.escuchar(); else renderPlayer(); break;
+    case 'dl-unidad': descargarUnidad(el.dataset.id, el); break;
     case 'flip': if (s && s.kind === 'repaso' && !s.shown) { s.shown = true; route(); } break;
     case 'grade': if (s && s.kind === 'repaso') {
       const c = s.list[s.i]; const g = +el.dataset.g;
