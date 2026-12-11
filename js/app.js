@@ -8,7 +8,7 @@ import * as player from './player.js';
 import * as sync from './sync.js';
 import { DIAGRAMS, renderDiagram } from './diagrams.js';
 
-export const VERSION = '0.6.2';
+export const VERSION = '0.6.3';
 const $ = (sel, el = document) => el.querySelector(sel);
 const view = $('#view');
 
@@ -1382,7 +1382,7 @@ function temasRelevantes(q, n = 3) {
 function panelPregunta(temaId) {
   return `<section class="card col" style="gap:8px">
     <label class="lbl" for="pq">${temaId ? 'Preguntá algo de este tema' : 'Preguntá algo de la materia'}</label>
-    <div class="row" style="gap:8px"><input id="pq" type="text" placeholder="${temaId ? 'Ej: ¿qué significa I o R en la tabla?' : 'Ej: ¿qué diferencia hay entre BCG y GE-McKinsey?'}" enterkeyhint="send" style="flex:1"><button class="btn sm" data-act="preguntar" data-id="${temaId || ''}">Preguntar</button></div>
+    <div class="row" style="gap:8px"><input id="pq" type="text" enterkeyhint="send" autocomplete="off" style="flex:1"><button class="btn sm" data-act="preguntar" data-id="${temaId || ''}">Preguntar</button></div>
     <div id="pq-out" class="col" style="gap:8px"></div>
   </section>`;
 }
@@ -1402,9 +1402,15 @@ async function preguntar(temaId) {
   try {
     const ctx = temas.map((t) => `### ${t.nombre}\n${textoTema(t)}`).join('\n\n').slice(0, 30000);
     const ans = await G.generate(state.settings, { temperature: 0.3, parts: [{ text: `Sos el tutor de un alumno que rinde hoy el final oral de "${materiaActual().nombre}". Respondé su pregunta de forma directa y breve (entre 2 y 8 oraciones, o una lista corta si ayuda), en español rioplatense, basándote primero en este material del alumno y su cátedra:\n\n${ctx}\n\nSi el material no alcanza, completá con conocimiento general y aclaralo. Si conviene, terminá con una frase de cómo decirlo en el oral.\n\nPregunta: ${q}` }] });
-    ultimaRespuesta = { q, ans, temaId: temaId || (temas[0] && temas[0].id) };
-    out.innerHTML = `<div class="ia"><span class="ia-h">Respuesta</span><div class="prose">${md(ans)}</div></div>
-      <div class="btnrow">${ultimaRespuesta.temaId ? `<button class="btn ghost sm" data-act="guardar-respuesta">Guardar en ${temaId ? 'el tema' : 'el tema ' + esc(TEMAS.get(ultimaRespuesta.temaId).tema.nombre.slice(0, 30))}</button>` : ''}${!temaId && temas.length ? temas.map((t) => `<a class="btn ghost sm" href="#/tema/${t.id}">${esc(t.nombre.slice(0, 28))}</a>`).join('') : ''}</div>`;
+    const destino = temaId || (temas[0] && temas[0].id);
+    if (destino) {
+      const bid = 'p' + Date.now().toString(36);
+      (state.extra[destino] = state.extra[destino] || []).push({ id: bid, temaId: destino, src: 'ia', titulo: 'Pregunta: ' + q.slice(0, 80), md: ans, fecha: Date.now() });
+      save('extra');
+    }
+    $('#pq').value = '';
+    out.innerHTML = `<div class="ia"><span class="ia-h">${esc(q)}</span><div class="prose">${md(ans)}</div></div>
+      ${destino ? `<span class="small muted">Sumado al material de ${temaId ? 'este tema' : `<a href="#/tema/${destino}" style="color:var(--accent-ink);font-weight:600">${esc(TEMAS.get(destino).tema.nombre)}</a>`}.</span>` : ''}`;
   } catch (e) { out.innerHTML = `<span class="small" style="color:#9A1B1B">${esc(e.message)}</span>`; }
 }
 
