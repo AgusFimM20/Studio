@@ -8,7 +8,7 @@ import * as player from './player.js';
 import * as sync from './sync.js';
 import { DIAGRAMS, renderDiagram } from './diagrams.js';
 
-export const VERSION = '0.4.3';
+export const VERSION = '0.5.0';
 const $ = (sel, el = document) => el.querySelector(sel);
 const view = $('#view');
 
@@ -220,7 +220,7 @@ function renderTop() {
 
 function renderNav(route) {
   const base = route.split('/')[0];
-  const map = { materias: 'mas', graficos: 'practicar', tema: 'temario', quiz: 'practicar', repaso: 'practicar', oral: 'practicar', feynman: 'practicar', ensayo: 'temario', sprint: 'hoy', cargar: 'mas', ajustes: 'mas', materia: 'mas' };
+  const map = { leer: 'temario', materias: 'mas', graficos: 'practicar', tema: 'temario', quiz: 'practicar', repaso: 'practicar', oral: 'practicar', feynman: 'practicar', ensayo: 'temario', sprint: 'hoy', cargar: 'mas', ajustes: 'mas', materia: 'mas' };
   const cur = map[base] || base;
   $('#tabbar').innerHTML = TABS.map((t) => `<a href="#/${t.r}" class="${cur === t.r ? 'on' : ''}">${t.i}${t.n}</a>`).join('');
   $('#sidebar').innerHTML = `<span class="brand">Studio</span>
@@ -321,6 +321,11 @@ ROUTES.temario = () => {
   view.innerHTML = `
     ${selectorMaterias()}
     ${temasVacios(m).length ? `<section class="card col" style="gap:8px"><b>${temasVacios(m).length} temas todavía sin contenido</b><span class="small muted" style="line-height:1.5">Podés cargar tu material, o pedirle a la IA un primer resumen con preguntas para cada tema.</span><div class="btnrow"><a class="btn ghost sm" href="#/cargar">Cargar material</a>${state.settings.geminiKey || state.settings.groqKey || state.settings.openrouterKey ? `<button class="btn sm" data-act="gen-todo">${I.sparkle} Generar con IA</button>` : ''}</div><span class="small" id="gen-todo-out" style="color:var(--accent)">${esc(genTodoEstado || '')}</span></section>` : ''}
+    <section class="card col" style="gap:10px">
+      <b>Recorrido completo</b>
+      <span class="small muted" style="line-height:1.5">Leés cada unidad tema por tema con la flecha. Al terminar cada unidad, test${parciales(m).length ? '; al cerrar cada parcial, test del parcial' : ''}; al final, test de todo el programa.</span>
+      <div class="btnrow"><a class="btn sm" href="#/leer/${(ultimaLectura(m) || {}).u || m.unidades[0].id}/${(ultimaLectura(m) || {}).i || 0}">${ultimaLectura(m) ? 'Seguir donde quedé' : 'Empezar por la Unidad ' + m.unidades[0].num}</a>${parciales(m).map((p, k) => `<a class="btn ghost sm" href="#/quiz/parcial/${k}">Test ${esc(p.nombre.toLowerCase())}</a>`).join('')}<a class="btn ghost sm" href="#/quiz/total">Test final (I a V)</a></div>
+    </section>
     <div class="filters">${F.map(([k, n]) => `<button class="fbtn ${filtro === k ? 'on' : ''}" data-act="filtro" data-v="${k}">${n}</button>`).join('')}</div>
     ${m.unidades.map((u) => {
       const ts = u.temas.filter(pasa);
@@ -331,6 +336,7 @@ ROUTES.temario = () => {
         <button class="unit-h" data-act="toggle-unit" data-id="${u.id}" aria-expanded="${!!isOpen}">
           <span class="num">${esc(u.num)}</span><span class="name">${esc(u.nombre)}</span><span class="cnt" style="color:${ap === u.temas.length ? 'var(--ok)' : 'var(--muted)'}">${ap}/${u.temas.length}</span>
         </button>
+        ${isOpen && filtro === 'todos' ? `<div class="btnrow" style="padding:4px 14px 10px"><a class="btn sm" href="#/leer/${u.id}/0">${I.play} Leer la unidad completa</a><a class="btn ghost sm" href="#/quiz/unidad/${u.id}">Test de la unidad</a></div>` : ''}
         ${isOpen ? ts.map((t) => `<a class="topic" href="#/tema/${t.id}">${iconoTema(t)}<span class="tn">${esc(t.nombre)}</span>${aRepasar(t.id) ? `<span class="tag warn">${Math.round((quizRatio(t.id) ?? 0) * 100)}% último</span>` : t.enApuntes === false && estado(t.id) === 'pendiente' ? '<span class="tag warn">Falta en apuntes</span>' : (state.extra[t.id] || []).length ? '<span class="tag acc">+ material</span>' : ''}</a>`).join('') : ''}
       </section>`;
     }).join('')}
@@ -456,20 +462,34 @@ ROUTES.quiz = (modo, id) => {
     let temas = temasDe(m);
     if (modo === 'tema') temas = [TEMAS.get(id)?.tema].filter(Boolean);
     if (modo === 'unidad') temas = (m.unidades.find((u) => u.id === id)?.temas) || [];
+    if (modo === 'parcial') { const pa = parciales(m)[+id]; temas = m.unidades.filter((u) => pa && pa.unidades.includes(u.id)).flatMap((u) => u.temas); }
     for (const t of temas) for (const q of items(t.id).quiz) pool.push({ ...q, temaId: t.id });
-    const n = modo === 'tema' ? pool.length : modo === 'unidad' ? Math.min(10, pool.length) : 5;
+    const n = modo === 'tema' ? pool.length : modo === 'unidad' ? Math.min(15, pool.length) : modo === 'parcial' ? Math.min(20, pool.length) : modo === 'total' ? Math.min(30, pool.length) : 5;
     const list = modo === 'tema' ? shuffle(pool) : weightedPick(pool, n, (q) => {
       const last = state.history.filter((h) => h.itemId === q.id).slice(-1)[0];
       return (last ? (last.ok ? 0.4 : 2.5) : 1.5) * (1 + prioridad(TEMAS.get(q.temaId).tema) / 3);
     });
-    session = { kind: 'quiz', key: location.hash, list, i: 0, picked: null, ok: 0, back: modo === 'tema' ? `#/tema/${id}` : '#/practicar' };
+    // En los tests de unidad, parcial o total: al menos una pregunta por tema, después ponderado.
+    let lista = list;
+    if (modo === 'unidad' || modo === 'parcial' || modo === 'total') {
+      const base = [];
+      for (const t of temas) { const qs = pool.filter((q) => q.temaId === t.id); if (qs.length) base.push(qs[Math.floor(Math.random() * qs.length)]); }
+      const resto = list.filter((q) => !base.includes(q));
+      lista = shuffle([...base, ...resto].slice(0, Math.max(n, base.length)));
+    }
+    session = { kind: 'quiz', key: location.hash, modo, id, list: lista, i: 0, picked: null, ok: 0, fallos: [], back: modo === 'tema' ? `#/tema/${id}` : modo === 'unidad' || modo === 'parcial' || modo === 'total' ? '#/temario' : '#/practicar' };
   }
   const s = session;
-  top = { kicker: 'Quiz', title: modo === 'rapido' ? 'Quiz rápido' : modo === 'unidad' ? 'Quiz de la unidad' : 'Quiz del tema', back: s.back };
+  const uq = modo === 'unidad' ? m.unidades.find((u) => u.id === id) : null;
+  top = { kicker: 'Quiz', title: modo === 'rapido' ? 'Quiz rápido' : modo === 'unidad' ? `Test de la Unidad ${uq?.num || ''}` : modo === 'parcial' ? `Test: ${parciales(m)[+id]?.nombre || 'parcial'}` : modo === 'total' ? 'Test final: Unidades I a V' : 'Quiz del tema', back: s.back };
   if (!s.list.length) { view.innerHTML = `<div class="empty">No hay preguntas para esto todavía.</div>`; return; }
   if (s.i >= s.list.length) {
     const pct = Math.round((s.ok / s.list.length) * 100);
-    view.innerHTML = `<div class="card col" style="gap:12px;text-align:center;padding:28px"><span class="kicker">Resultado</span><span class="timer">${s.ok}/${s.list.length}</span><p class="muted">${pct >= 80 ? 'Muy bien. Si se sostiene en otro día, marcá esos temas como aprendidos.' : 'Los temas que fallaste suben en la lista de "Para hoy".'}</p><div class="btnrow"><a class="btn ghost" href="${s.back}">Volver</a><button class="btn" data-act="again">Otra ronda</button></div></div>`;
+    const fallados = [...new Set(s.fallos)].map((tid) => TEMAS.get(tid)?.tema).filter(Boolean);
+    view.innerHTML = `<div class="card col" style="gap:12px;text-align:center;padding:28px"><span class="kicker">Resultado</span><span class="timer">${s.ok}/${s.list.length}</span><p class="muted">${pct >= 80 ? 'Muy bien.' : 'Los temas que fallaste suben en la lista de "Para hoy".'}</p></div>
+    ${fallados.length ? `<section class="col" style="gap:8px"><span class="kicker">Releé estos antes de seguir</span><div class="card" style="padding:4px 0">${fallados.map((t) => `<a class="topic" href="#/tema/${t.id}" style="border-top:none">${iconoTema(t)}<span class="tn">${esc(t.nombre)}</span></a>`).join('')}</div></section>` : ''}
+    ${siguientePaso(m, modo, id)}
+    <div class="btnrow"><a class="btn ghost" href="${s.back}">Volver</a><button class="btn ghost" data-act="again">Repetir el test</button></div>`;
     return;
   }
   const q = s.list[s.i];
@@ -1167,6 +1187,64 @@ ROUTES.graficos = () => {
   view.innerHTML = Object.keys(DIAGRAMS).filter((k) => donde[k]).map((k) => `<section class="card col" style="gap:8px">${renderDiagram(k)}<a class="btn ghost sm" style="white-space:normal;height:auto;min-height:40px;padding:8px 14px;text-align:center" href="#/tema/${donde[k]}">Ver el tema: ${esc(TEMAS.get(donde[k]).tema.nombre)}</a></section>`).join('');
 };
 
+// ---------- Recorrido de lectura por unidad ----------
+function ultimaLectura(m) {
+  const l = (state.settings.lectura || {})[m.id];
+  return l && m.unidades.find((u) => u.id === l.u) ? l : null;
+}
+
+function parciales(m) {
+  if (m.parciales) return m.parciales;
+  return [];
+}
+
+function siguientePaso(m, modo, id) {
+  const us = m.unidades;
+  const pas = parciales(m);
+  const btn = (href, txt, sub) => `<a class="card row" href="${href}" style="padding:14px"><span class="playbtn">${I.play}</span><span class="col grow" style="gap:2px"><b>${txt}</b>${sub ? `<span class="small muted">${sub}</span>` : ''}</span></a>`;
+  if (modo === 'unidad') {
+    const i = us.findIndex((u) => u.id === id);
+    const out = [];
+    const pi = pas.findIndex((p) => p.unidades[p.unidades.length - 1] === id);
+    if (pi >= 0) out.push(btn(`#/quiz/parcial/${pi}`, `Test del ${pas[pi].nombre.toLowerCase()}`, `Unidades ${pas[pi].unidades.map((x) => us.find((u) => u.id === x)?.num).join(', ')}`));
+    if (i < us.length - 1) out.push(btn(`#/leer/${us[i + 1].id}/0`, `Seguir con la Unidad ${us[i + 1].num}`, esc(us[i + 1].nombre)));
+    else out.push(btn('#/quiz/total', 'Test final: todo el programa', `${us.length} unidades`));
+    return `<section class="col" style="gap:8px"><span class="kicker">Siguiente</span>${out.join('')}</section>`;
+  }
+  if (modo === 'parcial') {
+    const p = pas[+id];
+    const last = us.findIndex((u) => u.id === p.unidades[p.unidades.length - 1]);
+    const out = [];
+    if (last < us.length - 1) out.push(btn(`#/leer/${us[last + 1].id}/0`, `Seguir con la Unidad ${us[last + 1].num}`, esc(us[last + 1].nombre)));
+    else out.push(btn('#/quiz/total', 'Test final: todo el programa', ''));
+    return `<section class="col" style="gap:8px"><span class="kicker">Siguiente</span>${out.join('')}</section>`;
+  }
+  if (modo === 'total') return `<section class="col" style="gap:8px"><span class="kicker">Para cerrar</span>${btn('#/oral/final', 'Simulacro de final oral', '6 preguntas para responder en voz alta')}</section>`;
+  return '';
+}
+
+ROUTES.leer = (uid, idx) => {
+  const m = materiaActual();
+  const us = m.unidades;
+  const ui = us.findIndex((u) => u.id === uid);
+  const u = us[ui];
+  if (!u) { view.innerHTML = '<div class="empty">No encontré la unidad.</div>'; return; }
+  const i = Math.max(0, Math.min(u.temas.length - 1, +idx || 0));
+  const t = u.temas[i];
+  ROUTES.tema(t.id);
+  top.back = '#/temario';
+  top.kicker = `Unidad ${u.num} · tema ${i + 1} de ${u.temas.length}`;
+  const prev = i > 0 ? `#/leer/${uid}/${i - 1}` : ui > 0 ? `#/leer/${us[ui - 1].id}/${us[ui - 1].temas.length - 1}` : '';
+  const ultimo = i === u.temas.length - 1;
+  const next = ultimo ? `#/quiz/unidad/${uid}` : `#/leer/${uid}/${i + 1}`;
+  const barra = `<div class="bar">${u.temas.map((_, k) => `<span style="background:${k < i ? 'var(--ok)' : k === i ? 'var(--accent)' : 'var(--line2)'}"></span>`).join('')}</div>`;
+  view.insertAdjacentHTML('afterbegin', barra);
+  view.insertAdjacentHTML('beforeend', `<nav class="reader-nav">
+    ${prev ? `<a class="btn ghost" href="${prev}" data-act="leer-sig" data-id="${t.id}" aria-label="Tema anterior">${I.back}</a>` : '<span></span>'}
+    <a class="btn grow" href="${next}" data-act="leer-sig" data-id="${t.id}">${ultimo ? `Terminé la unidad: hacer el test` : `Siguiente: ${esc(u.temas[i + 1].nombre.length > 34 ? u.temas[i + 1].nombre.slice(0, 32) + '…' : u.temas[i + 1].nombre)}`}</a>
+  </nav>`);
+};
+
 // ---------- Gestión de materias ----------
 ROUTES.materias = () => {
   top = { kicker: 'Más', title: 'Materias', back: '#/mas' };
@@ -1464,6 +1542,7 @@ document.addEventListener('click', async (ev) => {
     } break;
     case 'pick': if (s && s.kind === 'quiz' && s.picked === null) {
       const q = s.list[s.i]; s.picked = +el.dataset.k; const ok = s.picked === q.ok; if (ok) s.ok++;
+      if (!ok) s.fallos.push(q.temaId);
       record('quiz', q.temaId, q.id, ok); setEstado(q.temaId, 'visto', true); route();
     } break;
     case 'next': if (s) { s.i++; s.picked = null; route(); } break;
@@ -1505,6 +1584,14 @@ document.addEventListener('click', async (ev) => {
     case 'aceptar-material': aceptarMaterial(); break;
     case 'nm-ia': crearMateria(true); break;
     case 'go': location.hash = el.dataset.href; break;
+    case 'leer-sig': {
+      setEstado(el.dataset.id, 'visto', true);
+      const mm = /#\/leer\/([^/]+)\/(\d+)/.exec(el.getAttribute('href') || '');
+      const lec = state.settings.lectura || {}; const mat = materiaActual();
+      if (mm) lec[mat.id] = { u: mm[1], i: +mm[2] }; else { const ui = mat.unidades.findIndex((u) => u.id === (/quiz\/unidad\/(.+)$/.exec(el.getAttribute('href')) || [])[1]); if (ui >= 0 && ui < mat.unidades.length - 1) lec[mat.id] = { u: mat.unidades[ui + 1].id, i: 0 }; }
+      state.settings.lectura = lec; save('settings');
+      break;
+    }
     case 'materia-go': state.settings.materia = el.dataset.id; save('settings'); session = null; if (location.hash.startsWith('#/materias')) location.hash = '#/hoy'; else route(); break;
     case 'archive': { const a = archivadas(); a.push(el.dataset.id); state.settings.archivadas = a; if (state.settings.materia === el.dataset.id) state.settings.materia = activas()[0]?.id; save('settings'); toast('Materia archivada'); route(); break; }
     case 'unarchive': state.settings.archivadas = archivadas().filter((x) => x !== el.dataset.id); save('settings'); toast('Materia reactivada'); route(); break;

@@ -177,3 +177,8 @@ label.lbl{font-size:13px;font-weight:600;color:var(--muted)}
 .diagram{margin:0;display:flex;flex-direction:column;gap:8px;background:var(--card);border:1px solid var(--line);border-radius:16px;padding:12px}
 .card .diagram{border:none;padding:0}
 .diagram .uso{font-size:14px;line-height:1.5;color:var(--ink2);background:var(--soft);border-radius:10px;padding:10px 12px}
+
+.reader-nav{position:sticky;bottom:calc(72px + var(--safe-b));z-index:6;display:flex;gap:8px;padding:10px 0;background:linear-gradient(to top,var(--bg) 70%,rgba(245,246,248,0))}
+.reader-nav .btn{height:54px;font-size:15px;white-space:normal;line-height:1.2;text-align:center}
+.reader-nav .btn.ghost{width:54px;padding:0;flex:none}
+@media (min-width:900px){.reader-nav{bottom:0}}
