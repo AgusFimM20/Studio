@@ -8,7 +8,7 @@ import * as player from './player.js';
 import * as sync from './sync.js';
 import { DIAGRAMS, renderDiagram } from './diagrams.js';
 
-export const VERSION = '0.5.3';
+export const VERSION = '0.5.4';
 const $ = (sel, el = document) => el.querySelector(sel);
 const view = $('#view');
 
@@ -326,7 +326,7 @@ ROUTES.temario = () => {
       <b>Recorrido completo</b>
       <span class="small muted" style="line-height:1.5">Leés cada unidad tema por tema con la flecha. Al terminar cada unidad, test${parciales(m).length ? '; al cerrar cada parcial, test del parcial' : ''}; al final, test de todo el programa.</span>
       <div class="btnrow"><a class="btn sm" href="#/leer/${(ultimaLectura(m) || {}).u || m.unidades[0].id}/${(ultimaLectura(m) || {}).i || 0}">${ultimaLectura(m) ? 'Seguir donde quedé' : 'Empezar por la Unidad ' + m.unidades[0].num}</a>${parciales(m).map((p, k) => `<a class="btn ghost sm" href="#/quiz/parcial/${k}">Test ${esc(p.nombre.toLowerCase())}</a>`).join('')}<a class="btn ghost sm" href="#/quiz/total">Test final (I a V)</a><a class="btn ghost sm" href="#/resumen">${I.book} Apuntes completos</a></div>
-      <button class="btn ghost sm" data-act="renovar" data-modo="total" data-id="">${I.sparkle} Cambiar las preguntas de todos los tests</button><span class="small" id="renovar-out" style="color:var(--accent)">${esc(renovarEstado)}</span>
+      <button class="btn ghost sm" data-act="renovar" data-modo="total" data-id="">${I.sparkle} Nuevas preguntas</button><span class="small" id="renovar-out" style="color:var(--accent)">${esc(renovarEstado)}</span>
     </section>
     <div class="filters">${F.map(([k, n]) => `<button class="fbtn ${filtro === k ? 'on' : ''}" data-act="filtro" data-v="${k}">${n}</button>`).join('')}</div>
     ${m.unidades.map((u) => {
@@ -506,7 +506,7 @@ ROUTES.quiz = (modo, id) => {
     view.innerHTML = `<div class="card col" style="gap:12px;text-align:center;padding:28px"><span class="kicker">Resultado</span><span class="timer">${s.ok}/${s.list.length}</span><p class="muted">${pct >= 80 ? 'Muy bien.' : 'Los temas que fallaste suben en la lista de "Para hoy".'}</p></div>
     ${fallados.length ? `<section class="col" style="gap:8px"><span class="kicker">Releé estos antes de seguir</span><div class="card" style="padding:4px 0">${fallados.map((t) => `<a class="topic" href="#/tema/${t.id}" style="border-top:none">${iconoTema(t)}<span class="tn">${esc(t.nombre)}</span></a>`).join('')}</div></section>` : ''}
     ${siguientePaso(m, modo, id)}
-    ${modo !== 'rapido' ? `<section class="card col" style="gap:8px"><b>¿Ya te sabés estas preguntas de memoria?</b><span class="small muted" style="line-height:1.5">La IA escribe preguntas nuevas para estos temas, con otros enfoques: casos, para qué se usa, comparaciones. Los próximos tests usan primero las que nunca respondiste.</span><button class="btn sm" data-act="renovar" data-modo="${modo}" data-id="${esc(id || '')}">${I.sparkle} Cambiar las preguntas</button><span class="small" id="renovar-out" style="color:var(--accent)">${esc(renovarEstado)}</span></section>` : ''}
+    ${modo !== 'rapido' ? `<div class="col" style="gap:6px"><button class="btn block" data-act="renovar" data-modo="${modo}" data-id="${esc(id || '')}">${I.sparkle} Nuevas preguntas</button><span class="small" id="renovar-out" style="color:var(--accent)">${esc(renovarEstado)}</span></div>` : ''}
     <div class="btnrow"><a class="btn ghost" href="${s.back}">Volver</a><button class="btn ghost" data-act="again">Repetir el test</button></div>`;
     return;
   }
@@ -1233,7 +1233,7 @@ ${base}
 Preguntas que el alumno ya conoce (NO las repitas ni las reformules apenas):
 ${viejas}
 
-Escribí 4 preguntas de opción múltiple NUEVAS que obliguen a entender, no a recordar: un caso o situación concreta para aplicar el concepto, para qué se usa una herramienta, una comparación entre conceptos, o cuál afirmación es incorrecta. Las opciones incorrectas tienen que ser creíbles. Basate solo en el contenido.
+Escribí entre 1 y 4 preguntas de opción múltiple NUEVAS, según cuánto contenido importante tenga el tema (un tema corto o simple: 1 o 2; uno con varios conceptos, modelos o clasificaciones: 3 o 4). Que obliguen a entender, no a recordar: un caso o situación concreta para aplicar el concepto, para qué se usa una herramienta, una comparación entre conceptos, o cuál afirmación es incorrecta. Las opciones incorrectas tienen que ser creíbles. Basate solo en el contenido.
 Devolvé SOLO JSON: {"quiz":[{"q":"","ops":["","","",""],"ok":0,"exp":"por qué es correcta"}]}. Español rioplatense.` }] });
       const x = state.extraItems[t.id] = state.extraItems[t.id] || { tarjetas: [], quiz: [], oral: [] };
       const stamp = Date.now().toString(36);
