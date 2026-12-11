@@ -182,3 +182,25 @@ label.lbl{font-size:13px;font-weight:600;color:var(--muted)}
 .reader-nav .btn{height:54px;font-size:15px;white-space:normal;line-height:1.2;text-align:center}
 .reader-nav .btn.ghost{width:54px;padding:0;flex:none}
 @media (min-width:900px){.reader-nav{bottom:0}}
+
+.res-doc{display:flex;flex-direction:column;gap:6px}
+.res-title{font-family:var(--head);font-size:28px}
+.res-uh{font-size:22px;margin-top:22px;padding-bottom:6px;border-bottom:2px solid var(--ink)}
+.res-th{font-size:18px;margin:18px 0 6px;scroll-margin-top:140px}
+.res-t{display:flex;flex-direction:column;gap:10px}
+.res-ia{border-left:3px solid var(--warn-line);background:var(--ia-bg);padding:8px 12px;border-radius:0 10px 10px 0;display:flex;flex-direction:column;gap:6px}
+.res-mat{border-left:3px solid var(--accent);background:#F8F9FF;padding:8px 12px;border-radius:0 10px 10px 0;display:flex;flex-direction:column;gap:6px}
+.res-tag{font-size:10px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--warn)}
+.res-mat .res-tag{color:var(--accent-ink)}
+.res-q{font-size:14px;color:var(--ink2)}
+.res-q ul{margin:6px 0 0;padding-left:20px}
+@media print{
+  .topbar,.tabbar,.sidebar,.no-print,.mini-player,.toast,.reader-nav{display:none!important}
+  body,html{background:#fff}
+  .view{padding:0;max-width:none}
+  .res-u{break-before:page}
+  .res-u:first-of-type{break-before:auto}
+  .diagram,.res-th{break-inside:avoid-page}
+  .res-th{break-after:avoid-page}
+  .prose{font-size:11.5pt}
+}

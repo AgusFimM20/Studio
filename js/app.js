@@ -8,7 +8,7 @@ import * as player from './player.js';
 import * as sync from './sync.js';
 import { DIAGRAMS, renderDiagram } from './diagrams.js';
 
-export const VERSION = '0.5.0';
+export const VERSION = '0.5.1';
 const $ = (sel, el = document) => el.querySelector(sel);
 const view = $('#view');
 
@@ -220,7 +220,7 @@ function renderTop() {
 
 function renderNav(route) {
   const base = route.split('/')[0];
-  const map = { leer: 'temario', materias: 'mas', graficos: 'practicar', tema: 'temario', quiz: 'practicar', repaso: 'practicar', oral: 'practicar', feynman: 'practicar', ensayo: 'temario', sprint: 'hoy', cargar: 'mas', ajustes: 'mas', materia: 'mas' };
+  const map = { resumen: 'temario', leer: 'temario', materias: 'mas', graficos: 'practicar', tema: 'temario', quiz: 'practicar', repaso: 'practicar', oral: 'practicar', feynman: 'practicar', ensayo: 'temario', sprint: 'hoy', cargar: 'mas', ajustes: 'mas', materia: 'mas' };
   const cur = map[base] || base;
   $('#tabbar').innerHTML = TABS.map((t) => `<a href="#/${t.r}" class="${cur === t.r ? 'on' : ''}">${t.i}${t.n}</a>`).join('');
   $('#sidebar').innerHTML = `<span class="brand">Studio</span>
@@ -324,7 +324,7 @@ ROUTES.temario = () => {
     <section class="card col" style="gap:10px">
       <b>Recorrido completo</b>
       <span class="small muted" style="line-height:1.5">Leés cada unidad tema por tema con la flecha. Al terminar cada unidad, test${parciales(m).length ? '; al cerrar cada parcial, test del parcial' : ''}; al final, test de todo el programa.</span>
-      <div class="btnrow"><a class="btn sm" href="#/leer/${(ultimaLectura(m) || {}).u || m.unidades[0].id}/${(ultimaLectura(m) || {}).i || 0}">${ultimaLectura(m) ? 'Seguir donde quedé' : 'Empezar por la Unidad ' + m.unidades[0].num}</a>${parciales(m).map((p, k) => `<a class="btn ghost sm" href="#/quiz/parcial/${k}">Test ${esc(p.nombre.toLowerCase())}</a>`).join('')}<a class="btn ghost sm" href="#/quiz/total">Test final (I a V)</a></div>
+      <div class="btnrow"><a class="btn sm" href="#/leer/${(ultimaLectura(m) || {}).u || m.unidades[0].id}/${(ultimaLectura(m) || {}).i || 0}">${ultimaLectura(m) ? 'Seguir donde quedé' : 'Empezar por la Unidad ' + m.unidades[0].num}</a>${parciales(m).map((p, k) => `<a class="btn ghost sm" href="#/quiz/parcial/${k}">Test ${esc(p.nombre.toLowerCase())}</a>`).join('')}<a class="btn ghost sm" href="#/quiz/total">Test final (I a V)</a><a class="btn ghost sm" href="#/resumen">${I.book} Apuntes completos</a></div>
     </section>
     <div class="filters">${F.map(([k, n]) => `<button class="fbtn ${filtro === k ? 'on' : ''}" data-act="filtro" data-v="${k}">${n}</button>`).join('')}</div>
     ${m.unidades.map((u) => {
@@ -1245,6 +1245,49 @@ ROUTES.leer = (uid, idx) => {
   </nav>`);
 };
 
+// ---------- Resumen completo (apuntes completados) ----------
+function resumenHTML(m, marcar) {
+  const blq = (b) => {
+    if (b.src === 'grafico') return renderDiagram(b.id);
+    const ia = b.src === 'ia';
+    const etiqueta = ia ? 'Completado por IA' : b.src === 'material' ? `De tu material${b.origen ? ': ' + esc(b.origen) : ''}` : '';
+    return marcar && (ia || b.src === 'material') ? `<div class="${ia ? 'res-ia' : 'res-mat'}"><span class="res-tag">${etiqueta}</span><div class="prose">${md(b.md)}</div></div>` : `<div class="prose">${md(b.md)}</div>`;
+  };
+  return m.unidades.map((u) => `<section class="res-u">
+    <h2 class="res-uh">Unidad ${esc(u.num)} · ${esc(u.nombre)}</h2>
+    ${u.temas.map((t) => {
+      const bs = [...(t.bloques || []), ...(state.extra[t.id] || [])];
+      const orales = items(t.id).oral;
+      return `<article class="res-t" id="res-${t.id}"><h3 class="res-th">${esc(t.nombre)}</h3>
+        ${bs.length ? bs.map(blq).join('') : '<p class="muted small">Tema sin contenido todavía.</p>'}
+        ${orales.length ? `<div class="res-q"><b>Preguntas de examen</b><ul>${orales.map((o) => `<li>${esc(o.q)}</li>`).join('')}</ul></div>` : ''}
+      </article>`;
+    }).join('')}
+  </section>`).join('');
+}
+
+ROUTES.resumen = () => {
+  const m = materiaActual();
+  top = { kicker: 'Apuntes completos', title: m.nombre, back: '#/temario', small: m.nombre.length > 22 };
+  const marcar = sessionStorage.getItem('res-marcar') !== 'no';
+  const n = temasDe(m).length;
+  view.innerHTML = `
+    <section class="card col no-print" style="gap:10px">
+      <span class="small muted" style="line-height:1.5">Tus apuntes con todo lo que se completó: lo que faltaba del programa, los gráficos y lo que cargaste. ${n} temas en ${m.unidades.length} unidades.</span>
+      <label class="check" style="border:none;padding:0"><input type="checkbox" data-act="res-marcar" ${marcar ? 'checked' : ''}><span>Marcar lo que agregó la IA</span></label>
+      <div class="btnrow"><button class="btn sm" data-act="res-pdf">${I.download} Guardar como PDF</button><button class="btn ghost sm" data-act="res-file">Descargar archivo</button></div>
+      <span class="small muted" style="line-height:1.5">En iPhone, "Guardar como PDF" abre la ventana de impresión: tocá Compartir y elegí "Guardar en Archivos". El archivo descargado se abre con Word o Google Docs.</span>
+    </section>
+    <nav class="card no-print" style="padding:12px 16px"><b class="small">Índice</b>${m.unidades.map((u) => `<div class="small" style="margin-top:8px;font-weight:700">Unidad ${esc(u.num)} · ${esc(u.nombre)}</div>${u.temas.map((t) => `<a class="small" href="#/resumen" data-act="res-ir" data-id="${t.id}" style="display:block;padding:4px 0 4px 12px;color:var(--accent-ink)">${esc(t.nombre)}</a>`).join('')}`).join('')}</nav>
+    <div class="res-doc"><h1 class="res-title">${esc(m.nombre)}</h1>${m.oficial ? `<p class="muted small">${esc(m.oficial)}</p>` : ''}${resumenHTML(m, marcar)}</div>`;
+};
+
+function resumenArchivo(m) {
+  const marcar = sessionStorage.getItem('res-marcar') !== 'no';
+  const css = `body{font-family:Calibri,Arial,sans-serif;font-size:11.5pt;line-height:1.5;color:#15171C;max-width:780px;margin:24px auto;padding:0 20px}h1{font-size:22pt}h2{font-size:16pt;margin-top:28px;border-bottom:2px solid #15171C;padding-bottom:4px}h3{font-size:13pt;margin:20px 0 6px}.res-ia{border-left:3px solid #E08A1E;background:#FFFAF3;padding:6px 12px;margin:8px 0}.res-mat{border-left:3px solid #3346D3;background:#F8F9FF;padding:6px 12px;margin:8px 0}.res-tag{font-size:8.5pt;font-weight:bold;color:#9A5200;text-transform:uppercase}.uso{background:#F2F3F6;padding:8px 10px}.src{font-size:9pt;font-weight:bold;text-transform:uppercase;color:#5A606B}figure{margin:12px 0}.res-q{margin-top:8px}svg{max-width:420px}`;
+  return `<!doctype html><html lang="es"><head><meta charset="utf-8"><title>${esc(m.nombre)} · apuntes completos</title><style>${css}</style></head><body><h1>${esc(m.nombre)}</h1>${m.oficial ? `<p>${esc(m.oficial)}</p>` : ''}${resumenHTML(m, marcar)}</body></html>`;
+}
+
 // ---------- Gestión de materias ----------
 ROUTES.materias = () => {
   top = { kicker: 'Más', title: 'Materias', back: '#/mas' };
@@ -1584,6 +1627,16 @@ document.addEventListener('click', async (ev) => {
     case 'aceptar-material': aceptarMaterial(); break;
     case 'nm-ia': crearMateria(true); break;
     case 'go': location.hash = el.dataset.href; break;
+    case 'res-pdf': window.print(); break;
+    case 'res-file': {
+      const m2 = materiaActual();
+      const name = `${m2.nombre.replace(/[^\p{L}\p{N} ._-]/gu, '').trim()} - apuntes completos.html`;
+      const file = new File([resumenArchivo(m2)], name, { type: 'text/html' });
+      if (navigator.canShare && navigator.canShare({ files: [file] })) { try { await navigator.share({ files: [file], title: name }); break; } catch (e) { if (e.name === 'AbortError') break; } }
+      const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+      break;
+    }
+    case 'res-ir': ev.preventDefault(); { const t = document.getElementById('res-' + el.dataset.id); if (t) t.scrollIntoView({ behavior: 'smooth', block: 'start' }); } break;
     case 'leer-sig': {
       setEstado(el.dataset.id, 'visto', true);
       const mm = /#\/leer\/([^/]+)\/(\d+)/.exec(el.getAttribute('href') || '');
@@ -1661,6 +1714,7 @@ document.addEventListener('click', async (ev) => {
 document.addEventListener('change', async (ev) => {
   const el = ev.target;
   if (el.dataset.act === 'oral-check' && session) { session.checked[el.dataset.k] = el.checked; return; }
+  if (el.dataset.act === 'res-marcar') { sessionStorage.setItem('res-marcar', el.checked ? 'si' : 'no'); route(); return; }
   if (el.dataset.act === 'set') { state.settings[el.dataset.k] = el.value.trim(); if (el.dataset.k === 'groqKey') state.settings.groqModel = ''; if (el.dataset.k === 'openrouterKey') state.settings.openrouterModel = ''; save('settings'); toast('Guardado'); return; }
   if (el.id === 'te-file' && el.files[0]) { $('#te-fname').textContent = `${el.files[0].name} · ${(el.files[0].size / 1048576).toFixed(1)} MB`; return; }
   if (el.dataset.act === 'voice') { state.settings.voice = el.value; save('settings'); tts.setOptions({ voice: el.value }); return; }
