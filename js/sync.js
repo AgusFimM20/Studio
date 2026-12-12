@@ -63,7 +63,7 @@ async function snapshot() {
   return {
     progress: state.progress, srs: state.srs, history: state.history, extra: state.extra, extraItems: state.extraItems,
     sprints: state.sprints || [], tomb: state.tomb || {}, tests: state.tests || {}, materias: (await kv.get('materias')) || [],
-    prefs: { fechas: state.settings.fechas || {}, rate: state.settings.rate, pausas: state.settings.pausas, materia: state.settings.materia, archivadas: state.settings.archivadas || [] },
+    prefs: { fechas: state.settings.fechas || {}, rate: state.settings.rate, pausas: state.settings.pausas, materia: state.settings.materia, archivadas: state.settings.archivadas || [], matEstado: state.settings.matEstado || {}, cursada: state.settings.cursada || {} },
   };
 }
 
@@ -114,7 +114,7 @@ export function merge(L, R) {
     tests: (() => { const o = { ...(R.tests || {}) }; for (const [k, v] of Object.entries(L.tests || {})) if (!o[k] || (v.t || 0) >= (o[k].t || 0)) o[k] = v; return o; })(),
     materias: byId(L.materias, R.materias, (m) => m.t || 0).filter((m) => !tomb[m.id]),
     tomb,
-    prefs: { ...(R.prefs || {}), ...(L.prefs || {}), fechas: { ...((R.prefs || {}).fechas || {}), ...((L.prefs || {}).fechas || {}) } },
+    prefs: { ...(R.prefs || {}), ...(L.prefs || {}), fechas: { ...((R.prefs || {}).fechas || {}), ...((L.prefs || {}).fechas || {}) }, matEstado: mergeMap((L.prefs || {}).matEstado, (R.prefs || {}).matEstado, (x) => x.t || 0), cursada: mergeMap((L.prefs || {}).cursada, (R.prefs || {}).cursada, (x) => x.t || 0) },
   };
 }
 
@@ -131,6 +131,8 @@ export async function syncNow() {
   state.extra = merged.extra; state.extraItems = merged.extraItems; state.sprints = merged.sprints; state.tomb = merged.tomb; state.tests = merged.tests || {};
   state.settings.fechas = merged.prefs.fechas || {};
   if (merged.prefs.archivadas) state.settings.archivadas = merged.prefs.archivadas;
+  if (merged.prefs.matEstado) state.settings.matEstado = merged.prefs.matEstado;
+  if (merged.prefs.cursada) state.settings.cursada = merged.prefs.cursada;
   ['progress', 'srs', 'history', 'extra', 'extraItems', 'sprints', 'tomb', 'tests', 'settings'].forEach(save);
   await kv.set('materias', merged.materias);
   const up = await c.from('studio_data').upsert({ user_id: ud.user.id, data: merged, updated_at: new Date().toISOString() });

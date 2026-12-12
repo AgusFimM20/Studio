@@ -8,7 +8,7 @@ import * as player from './player.js';
 import * as sync from './sync.js';
 import { DIAGRAMS, renderDiagram } from './diagrams.js';
 
-export const VERSION = '0.6.8';
+export const VERSION = '0.6.9';
 const $ = (sel, el = document) => el.querySelector(sel);
 const view = $('#view');
 
@@ -30,18 +30,34 @@ async function loadContent() {
   for (const m of MATERIAS) for (const u of m.unidades) for (const t of u.temas) TEMAS.set(t.id, { tema: t, unidad: u, materia: m });
 }
 
+// Estado de cada materia: activa, pendiente (desaprobada, a retomar), aprobada o archivada (estas dos son cerradas).
 const archivadas = () => state.settings.archivadas || [];
-const activas = () => MATERIAS.filter((m) => !archivadas().includes(m.id));
+function estadoMat(id) { const x = (state.settings.matEstado || {})[id]; return x ? x.e : archivadas().includes(id) ? 'archivada' : 'activa'; }
+function setEstadoMat(id, e, extra = {}) {
+  const me = state.settings.matEstado || {};
+  me[id] = { e, ...extra, t: Date.now() };
+  state.settings.matEstado = me;
+  state.settings.archivadas = archivadas().filter((x) => x !== id);
+  if (e === 'aprobada' || e === 'archivada') { if (state.settings.materia === id) state.settings.materia = visibles()[0]?.id; }
+  save('settings');
+}
+const activas = () => MATERIAS.filter((m) => estadoMat(m.id) === 'activa');
+const pendientesMat = () => MATERIAS.filter((m) => estadoMat(m.id) === 'pendiente');
+const cerradas = () => MATERIAS.filter((m) => ['aprobada', 'archivada'].includes(estadoMat(m.id)));
+const visibles = () => [...activas(), ...pendientesMat()];
+const DIAS = ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'];
+const cursada = (id) => ((state.settings.cursada || {})[id] || {}).dias || [];
 
 function selectorMaterias() {
-  const act = activas();
+  const act = visibles();
   const cur = materiaActual();
-  if (act.length < 2 && !archivadas().length) return '';
+  if (act.length < 2) return '';
   return `<div class="filters">${act.map((m) => `<button class="fbtn ${m.id === cur?.id ? 'on' : ''}" data-act="materia-go" data-id="${m.id}">${esc(m.nombre.length > 28 ? m.nombre.slice(0, 26) + '…' : m.nombre)}</button>`).join('')}<a class="fbtn" href="#/materias" style="display:inline-flex;align-items:center">Todas</a></div>`;
 }
 
 function materiaActual() {
-  return MATERIAS.find((m) => m.id === state.settings.materia) || activas()[0] || MATERIAS[0];
+  const vs = visibles();
+  return vs.find((m) => m.id === state.settings.materia) || vs[0];
 }
 function temasDe(m) { return m ? m.unidades.flatMap((u) => u.temas) : []; }
 
@@ -229,7 +245,7 @@ function renderNav(route) {
     <nav>${TABS.map((t) => `<a href="#/${t.r}" class="${cur === t.r ? 'on' : ''}">${t.i}${t.r === 'mas' ? 'Material y ajustes' : t.n}</a>`).join('')}</nav>
     <div class="col">
       <span class="kicker" style="padding:0 10px">Materias</span>
-      ${activas().map((m) => { const c = counts(m); return `<a href="#/hoy" data-act="materia" data-id="${m.id}" style="padding:8px 10px;border-radius:10px;display:flex;flex-direction:column;gap:6px;${m.id === materiaActual()?.id ? 'background:var(--bg)' : ''}">
+      ${visibles().map((m) => { const c = counts(m); return `<a href="#/hoy" data-act="materia" data-id="${m.id}" style="padding:8px 10px;border-radius:10px;display:flex;flex-direction:column;gap:6px;${m.id === materiaActual()?.id ? 'background:var(--bg)' : ''}">
         <span style="font-size:14px;font-weight:600">${esc(m.nombre)}</span>
         <span class="pbar"><i style="width:${c.total ? (c.aprendido / c.total) * 100 : 0}%;background:var(--ok)"></i><i style="width:${c.total ? (c.visto / c.total) * 100 : 0}%;background:var(--accent)"></i></span></a>`; }).join('')}
       <a href="#/materias" class="small" style="padding:6px 10px;color:var(--accent);font-weight:600">Gestionar materias</a>
@@ -245,7 +261,8 @@ async function route() {
   const [name, ...rest] = hash.split('/');
   if (cleanup) { try { cleanup(); } catch (e) {} cleanup = null; }
   top = { kicker: '', title: '', back: null };
-  const fn = ROUTES[name] || ROUTES.hoy;
+  let fn = ROUTES[name] || ROUTES.hoy;
+  if (!materiaActual() && !['mas', 'materias', 'materia', 'ajustes'].includes(name)) fn = ROUTES.sinMaterias;
   view.innerHTML = '';
   await fn(...rest.map(decodeURIComponent));
   renderTop();
@@ -296,12 +313,7 @@ ROUTES.hoy = () => {
     </section>
 
     ${sp ? sprintCard(m, sp) : `<a class="card row" href="#/sprint" style="padding:12px 14px"><span class="playbtn">${I.list}</span><span class="col grow" style="gap:2px"><b style="font-size:14px">Armar un sprint</b><span class="small muted">Objetivo de unos días, tablero y retro al cierre</span></span></a>`}
-    <section class="col" style="gap:8px">
-      <span class="kicker">Para hoy${dias && dias > 0 ? ` · ${porDia} temas por día para llegar ${m.tipo === 'autodidacta' ? 'a tu meta' : 'al examen'}` : ', según tu avance'}</span>
-      <div class="card" style="padding:4px 0">
-        ${plan.length ? '' : '<div class="empty">Todo aprendido. Hacé un simulacro para confirmarlo.</div>'}${plan.map((t) => `<a class="topic" href="#/tema/${t.id}" style="border-top:none">${iconoTema(t)}<span class="tn">${esc(t.nombre)}</span>${aRepasar(t.id) ? '<span class="tag warn">A repasar</span>' : t.enApuntes === false ? '<span class="tag warn">Falta en apuntes</span>' : ''}</a>`).join('')}
-      </div>
-    </section>
+${planHoyHTML(m, plan, porDia, dias)}
 
     <div class="grid2">
       <a class="tile" href="#/quiz/rapido">${I.bolt}<b>Quiz rápido</b><span>5 preguntas</span></a>
@@ -316,6 +328,76 @@ ROUTES.hoy = () => {
       <span class="col grow" style="gap:2px"><b style="font-size:14px">Escuchar un repaso de 20 min</b><span class="small muted">Temas flojos primero, con pausas para responder</span></span>
     </button>`;
 };
+
+
+ROUTES.sinMaterias = () => {
+  top = { kicker: fechaLarga(), title: 'Hoy' };
+  const c = cerradas();
+  view.innerHTML = `<section class="card col" style="gap:10px"><b>No tenés materias activas</b><span class="small muted" style="line-height:1.5">${c.length ? `Tenés ${c.length} cerrada${c.length > 1 ? 's' : ''}. ` : ''}Agregá una materia nueva o reactivá una desde Materias.</span><div class="btnrow"><a class="btn sm" href="#/materias">Ir a Materias</a><a class="btn ghost sm" href="#/materia">${I.plus} Nueva materia</a></div></section>`;
+};
+
+// Plan del día para todas las materias activas (y pendientes con fecha de examen).
+function planMaterias() {
+  const hoyD = new Date().getDay(), manD = (hoyD + 1) % 7;
+  return visibles().map((m) => {
+    const dias = diasHasta(m.examen?.fecha);
+    const pend = estadoMat(m.id) === 'pendiente';
+    const ts = temasDe(m).filter((t) => estado(t.id) !== 'aprendido' || aRepasar(t.id));
+    const cd = cursada(m.id);
+    const cursaHoy = cd.includes(hoyD), cursaMan = cd.includes(manD);
+    const futura = dias !== null && dias >= 0;
+    if (pend && !futura) return { m, fuera: true, pend, ts, dias };
+    let score = futura ? 100 / (dias + 1) : 0.5;
+    if (dias === 0) score += 1000;
+    if (cursaMan) score += 3; if (cursaHoy) score += 1.5;
+    score += ts.length / Math.max(1, temasDe(m).length);
+    const cupo = !ts.length ? 0 : futura && dias > 0 ? Math.min(8, Math.max(1, Math.ceil(ts.length / dias))) : dias === 0 ? Math.min(6, ts.length) : cursaHoy || cursaMan ? 2 : 1;
+    const cupoF = cursaMan && ts.length ? Math.max(cupo, Math.min(2, ts.length)) : cupo;
+    const motivos = [];
+    if (dias === 0) motivos.push(['warn', 'Rendís hoy']);
+    else if (dias === 1) motivos.push(['warn', 'Rendís mañana']);
+    else if (futura) motivos.push([dias <= 14 ? 'warn' : 'acc', `Rendís en ${dias} días`]);
+    else motivos.push(['off', 'Sin fecha de examen']);
+    if (cursaHoy) motivos.push(['acc', 'Hoy cursás']);
+    if (cursaMan) motivos.push(['acc', 'Mañana cursás']);
+    if (pend) motivos.push(['warn', 'Pendiente']);
+    return { m, score, cupo: cupoF, motivos, ts: [...ts].sort((a, b) => prioridad(b) - prioridad(a)), dias, cursaHoy, cursaMan };
+  }).sort((a, b) => (a.fuera ? 1 : 0) - (b.fuera ? 1 : 0) || (b.score || 0) - (a.score || 0));
+}
+
+function planHoyHTML(m, plan, porDia, dias) {
+  const todas = planMaterias();
+  const filtro = sessionStorage.getItem('plan-filtro') || 'todas';
+  const enPlan = todas.filter((x) => !x.fuera);
+  if (enPlan.length < 2) {
+    const x = enPlan[0];
+    return `<section class="col" style="gap:8px">
+      <span class="kicker">Para hoy${dias && dias > 0 ? ` · ${porDia} temas por día para llegar ${m.tipo === 'autodidacta' ? 'a tu meta' : 'al examen'}` : ', según tu avance'}</span>
+      ${x && (x.cursaHoy || x.cursaMan) ? `<div class="row" style="gap:6px;flex-wrap:wrap">${x.motivos.filter((k) => k[1].includes('cursás')).map(([c, t]) => `<span class="chip ${c}">${t}</span>`).join('')}</div>` : ''}
+      <div class="card" style="padding:4px 0">
+        ${plan.length ? '' : '<div class="empty">Todo aprendido. Hacé un simulacro para confirmarlo.</div>'}${plan.map(filaTema).join('')}
+      </div>
+      ${pendientesSinFecha(todas)}
+    </section>`;
+  }
+  const pasa = (x) => filtro === 'todas' || (filtro === 'cursada' ? x.cursaHoy || x.cursaMan : x.dias !== null && x.dias >= 0 && x.dias <= 14);
+  const lista = enPlan.filter(pasa);
+  const total = lista.reduce((a, x) => a + Math.min(x.cupo, x.ts.length), 0);
+  return `<section class="col" style="gap:8px">
+    <span class="kicker">Plan de hoy · ${enPlan.length} materias · ${total} temas</span>
+    <div class="filters">${[['todas', 'Todas'], ['cursada', 'Curso hoy o mañana'], ['examen', 'Examen en 14 días']].map(([k, n]) => `<button class="fbtn ${filtro === k ? 'on' : ''}" data-act="plan-filtro" data-v="${k}">${n}</button>`).join('')}</div>
+    ${lista.length ? lista.map((x, k) => `<section class="card col" style="gap:8px;padding:12px 0 4px">
+      <div class="row" style="padding:0 16px;gap:8px"><span class="col grow" style="gap:6px"><b style="font-size:15px">${k === 0 ? 'Primero: ' : ''}${esc(x.m.nombre)}</b><span class="row" style="gap:6px;flex-wrap:wrap">${x.motivos.map(([c, t]) => `<span class="chip ${c}" style="height:24px">${t}</span>`).join('')}</span></span>${x.m.id === m.id ? '' : `<button class="btn ghost sm" data-act="materia-go" data-id="${x.m.id}">Ir</button>`}</div>
+      ${x.ts.length ? x.ts.slice(0, x.cupo).map(filaTema).join('') : '<div class="small muted" style="padding:4px 16px 10px">Todo aprendido. Repasá con un simulacro.</div>'}
+    </section>`).join('') : '<div class="empty">Ninguna materia cumple ese filtro.</div>'}
+    ${pendientesSinFecha(todas)}
+  </section>`;
+}
+function filaTema(t) { return `<a class="topic" href="#/tema/${t.id}" style="border-top:none">${iconoTema(t)}<span class="tn">${esc(t.nombre)}</span>${aRepasar(t.id) ? '<span class="tag warn">A repasar</span>' : t.enApuntes === false ? '<span class="tag warn">Falta en apuntes</span>' : ''}</a>`; }
+function pendientesSinFecha(todas) {
+  const f = todas.filter((x) => x.fuera);
+  return f.length ? `<a class="card row" href="#/materias" style="padding:12px 14px"><span class="col grow" style="gap:2px"><b style="font-size:14px">Pendiente${f.length > 1 ? 's' : ''} de retomar: ${f.map((x) => esc(x.m.nombre)).join(', ')}</b><span class="small muted">Poné la fecha de la próxima mesa para sumarla al plan.</span></span></a>` : '';
+}
 
 ROUTES.temario = () => {
   const m = materiaActual();
@@ -358,6 +440,7 @@ ROUTES.tema = (id) => {
   const ref = TEMAS.get(id);
   if (!ref) { view.innerHTML = `<div class="empty">No encontré ese tema.</div>`; return; }
   const { tema: t, unidad: u } = ref;
+  if (ref.materia.id !== state.settings.materia && visibles().includes(ref.materia)) { state.settings.materia = ref.materia.id; save('settings'); }
   const us = ref.materia.unidades;
   const ui = us.indexOf(u), ti = u.temas.indexOf(t);
   const prevT = ti > 0 ? u.temas[ti - 1] : ui > 0 ? us[ui - 1].temas[us[ui - 1].temas.length - 1] : null;
@@ -1786,18 +1869,38 @@ function resumenArchivo(m) {
 // ---------- Gestión de materias ----------
 ROUTES.materias = () => {
   top = { kicker: 'Más', title: 'Materias', back: '#/mas' };
-  const fila = (m, arch) => { const c = counts(m); const tipo = m.tipo === 'autodidacta' ? 'Autodidacta' : m.tipo === 'tesis' ? 'Defensa de tesis' : 'Materia'; return `<section class="card col" style="gap:10px">
-    <div class="row"><div class="col grow" style="gap:2px"><b>${esc(m.nombre)}</b><span class="small muted">${tipo} · ${c.aprendido}/${c.total} temas aprendidos${m.examen?.fecha ? ' · ' + esc(m.examen.fecha.split('-').reverse().join('/')) : ''}</span></div>${m.id === materiaActual()?.id && !arch ? '<span class="chip acc">Actual</span>' : ''}</div>
+  const aprobando = sessionStorage.getItem('aprobar');
+  const fila = (m) => {
+    const c = counts(m); const e = estadoMat(m.id); const info = (state.settings.matEstado || {})[m.id] || {};
+    const tipo = m.tipo === 'autodidacta' ? 'Autodidacta' : m.tipo === 'tesis' ? 'Defensa de tesis' : 'Materia';
+    const cerrada = e === 'aprobada' || e === 'archivada';
+    const cd = cursada(m.id);
+    return `<section class="card col" style="gap:10px">
+    <div class="row"><div class="col grow" style="gap:2px"><b>${esc(m.nombre)}</b><span class="small muted">${tipo} · ${c.aprendido}/${c.total} temas aprendidos</span></div>${e === 'aprobada' ? `<span class="chip ok">Aprobada${info.nota ? ' · ' + esc(info.nota) : ''}</span>` : e === 'archivada' ? '<span class="chip off">Archivada</span>' : e === 'pendiente' ? '<span class="chip warn">Pendiente</span>' : m.id === materiaActual()?.id ? '<span class="chip acc">Actual</span>' : ''}</div>
+    ${e === 'aprobada' && info.fecha ? `<span class="small muted">Aprobada el ${esc(info.fecha.split('-').reverse().join('/'))}</span>` : ''}
     <span class="pbar"><i style="width:${c.total ? (c.aprendido / c.total) * 100 : 0}%;background:var(--ok)"></i><i style="width:${c.total ? (c.visto / c.total) * 100 : 0}%;background:var(--accent)"></i></span>
-    <div class="btnrow">
-      ${arch ? `<button class="btn ghost sm" data-act="unarchive" data-id="${m.id}">Reactivar</button>` : `<button class="btn sm" data-act="materia-go" data-id="${m.id}">Estudiar esta</button><button class="btn ghost sm" data-act="archive" data-id="${m.id}">Archivar</button>`}
+    ${cerrada ? '' : `<span class="small muted" style="font-weight:500">Días que cursás</span>
+    <div class="row" style="gap:6px;flex-wrap:wrap">${[1, 2, 3, 4, 5, 6, 0].map((d) => `<button class="fbtn ${cd.includes(d) ? 'on' : ''}" style="height:32px;padding:0 10px" data-act="cursa" data-id="${m.id}" data-d="${d}">${DIAS[d]}</button>`).join('')}</div>
+    <label class="small muted" style="font-weight:500" for="ex-${m.id}">Próximo examen (parcial, final o recuperatorio)</label>
+    <input id="ex-${m.id}" type="date" data-act="exam-date-m" data-id="${m.id}" value="${esc(m.examen?.fecha || '')}">`}
+    ${aprobando === m.id ? `<div class="col" style="gap:8px;border-top:1px solid var(--line);padding-top:10px"><b style="font-size:14px">Marcar como aprobada</b>
+      <label class="small muted" for="ap-nota">Nota (opcional)</label><input id="ap-nota" type="text" inputmode="decimal" placeholder="" autocomplete="off">
+      <label class="small muted" for="ap-fecha">Fecha</label><input id="ap-fecha" type="date" value="${new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10)}">
+      <div class="btnrow"><button class="btn sm" data-act="aprobar-ok" data-id="${m.id}">Guardar</button><button class="btn ghost sm" data-act="aprobar-form" data-id="">Cancelar</button></div></div>` : `<div class="btnrow">
+      ${cerrada ? `<button class="btn ghost sm" data-act="mat-estado" data-e="activa" data-id="${m.id}">Reactivar</button>${e === 'archivada' ? `<button class="btn ghost sm" data-act="aprobar-form" data-id="${m.id}">Aprobada</button>` : ''}` : `${m.id === materiaActual()?.id ? '' : `<button class="btn sm" data-act="materia-go" data-id="${m.id}">Estudiar esta</button>`}
+      <button class="btn ghost sm" data-act="aprobar-form" data-id="${m.id}">Aprobada</button>
+      ${e === 'pendiente' ? `<button class="btn ghost sm" data-act="mat-estado" data-e="activa" data-id="${m.id}">Cursando</button>` : `<button class="btn ghost sm" data-act="mat-estado" data-e="pendiente" data-id="${m.id}">Pendiente</button>`}
+      <button class="btn ghost sm" data-act="mat-estado" data-e="archivada" data-id="${m.id}">Archivar</button>`}
       ${m.propia ? `<button class="btn ghost sm" data-act="del-materia" data-id="${m.id}" style="color:#9A1B1B">Borrar</button>` : ''}
-    </div></section>`; };
-  const arch = MATERIAS.filter((m) => archivadas().includes(m.id));
+    </div>`}</section>`; };
+  const pe = pendientesMat(), ce = cerradas();
   view.innerHTML = `
-    ${activas().map((m) => fila(m, false)).join('') || '<div class="empty">No hay materias activas.</div>'}
+    <span class="kicker">Cursando</span>
+    ${activas().map(fila).join('') || '<div class="empty">No hay materias activas.</div>'}
     <a class="btn block" href="#/materia">${I.plus} Nueva materia, tema propio o tesis</a>
-    ${arch.length ? `<span class="kicker" style="margin-top:8px">Archivadas</span>${arch.map((m) => fila(m, true)).join('')}<p class="small muted" style="line-height:1.5">Las archivadas no aparecen en Hoy, Temario ni en los repasos. Tu avance queda guardado por si la retomás.</p>` : ''}`;
+    ${pe.length ? `<span class="kicker" style="margin-top:8px">Pendientes de retomar</span><p class="small muted" style="line-height:1.5;margin:0">Desaprobadas o sin rendir. Entran al plan de Hoy cuando tienen fecha de examen.</p>${pe.map(fila).join('')}` : ''}
+    ${ce.length ? `<span class="kicker" style="margin-top:8px">Cerradas</span><p class="small muted" style="line-height:1.5;margin:0">Aprobadas y archivadas. No aparecen en Hoy, Temario ni en los repasos. Tu avance queda guardado.</p>${ce.map(fila).join('')}` : ''}
+    <p class="small muted" style="line-height:1.5">El plan de Hoy reparte los temas entre las materias según la fecha de examen y los días que cursás: la del examen más cercano va primero, y el día antes de cursar suma temas de esa materia.</p>`;
 };
 
 function temasVacios(m) {
@@ -2162,8 +2265,11 @@ document.addEventListener('click', async (ev) => {
       break;
     }
     case 'materia-go': state.settings.materia = el.dataset.id; save('settings'); session = null; if (location.hash.startsWith('#/materias')) location.hash = '#/hoy'; else route(); break;
-    case 'archive': { const a = archivadas(); a.push(el.dataset.id); state.settings.archivadas = a; if (state.settings.materia === el.dataset.id) state.settings.materia = activas()[0]?.id; save('settings'); toast('Materia archivada'); route(); break; }
-    case 'unarchive': state.settings.archivadas = archivadas().filter((x) => x !== el.dataset.id); save('settings'); toast('Materia reactivada'); route(); break;
+    case 'mat-estado': { const e = el.dataset.e; setEstadoMat(el.dataset.id, e); if (e === 'activa' && !state.settings.materia) state.settings.materia = el.dataset.id; toast(e === 'activa' ? 'Materia activa' : e === 'pendiente' ? 'Marcada como pendiente' : 'Materia archivada'); route(); break; }
+    case 'aprobar-form': if (el.dataset.id) sessionStorage.setItem('aprobar', el.dataset.id); else sessionStorage.removeItem('aprobar'); route(); break;
+    case 'aprobar-ok': { setEstadoMat(el.dataset.id, 'aprobada', { nota: ($('#ap-nota')?.value || '').trim(), fecha: $('#ap-fecha')?.value || '' }); sessionStorage.removeItem('aprobar'); toast('Materia aprobada'); route(); break; }
+    case 'cursa': { const id = el.dataset.id, d = +el.dataset.d; const cu = state.settings.cursada || {}; const ds = new Set(cursada(id)); ds.has(d) ? ds.delete(d) : ds.add(d); cu[id] = { dias: [...ds].sort(), t: Date.now() }; state.settings.cursada = cu; save('settings'); route(); break; }
+    case 'plan-filtro': sessionStorage.setItem('plan-filtro', el.dataset.v); route(); break;
     case 'del-materia': if (confirm('¿Borrar esta materia y su contenido? Tu avance en ella se pierde.')) { const l = ((await kv.get('materias')) || []).filter((x) => x.id !== el.dataset.id); await kv.set('materias', l); state.tomb[el.dataset.id] = Date.now(); save('tomb'); if (state.settings.materia === el.dataset.id) state.settings.materia = ''; save('settings'); await loadContent(); route(); } break;
     case 'gen-tema': { const out = $('#gen-out'); out.textContent = 'Generando...'; try { await generarContenidoTema(el.dataset.id, (sec, prov) => { out.textContent = prov ? `Probando con ${prov}...` : `Límite gratuito: reintento en ${sec} s...`; }); route(); } catch (e) { out.textContent = e.message; } break; }
     case 'gen-todo': generarTodo(); break;
@@ -2244,6 +2350,12 @@ document.addEventListener('change', async (ev) => {
   if (el.id === 'te-file' && el.files[0]) { $('#te-fname').textContent = `${el.files[0].name} · ${(el.files[0].size / 1048576).toFixed(1)} MB`; return; }
   if (el.dataset.act === 'voice') { state.settings.voice = el.value; save('settings'); tts.setOptions({ voice: el.value }); return; }
   if (el.dataset.act === 'pick-materia') { state.settings.materia = el.value; save('settings'); route(); return; }
+  if (el.dataset.act === 'exam-date-m') {
+    const m = MATERIAS.find((x) => x.id === el.dataset.id); if (!m) return;
+    m.examen = { ...(m.examen || {}), fecha: el.value };
+    const fechas = state.settings.fechas || {}; fechas[m.id] = el.value; state.settings.fechas = fechas; save('settings');
+    toast('Fecha guardada'); return;
+  }
   if (el.dataset.act === 'exam-date') {
     const m = materiaActual(); m.examen = { ...(m.examen || {}), fecha: el.value };
     const fechas = state.settings.fechas || {}; fechas[m.id] = el.value; state.settings.fechas = fechas; save('settings');
