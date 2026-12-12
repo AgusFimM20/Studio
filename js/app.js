@@ -8,7 +8,7 @@ import * as player from './player.js';
 import * as sync from './sync.js';
 import { DIAGRAMS, renderDiagram } from './diagrams.js';
 
-export const VERSION = '0.6.7';
+export const VERSION = '0.6.8';
 const $ = (sel, el = document) => el.querySelector(sel);
 const view = $('#view');
 
@@ -383,11 +383,12 @@ ROUTES.tema = (id) => {
     ${state.audios[id] ? `<div class="row small muted" style="gap:8px">${I.head.replace('width="22" height="22"', 'width="16" height="16"')}<span class="grow">Audio con voz natural descargado · ${Math.max(1, Math.round((state.audios[id].dur || 0) / 60))} min</span><button class="btn ghost sm" style="height:32px;font-size:12px" data-act="share-audio" data-id="${id}">Guardar en Archivos</button></div>` : ''}
     ${panelPregunta(id)}
     ${aRepasar(id) ? `<div class="chip warn" style="align-self:flex-start;height:auto;padding:8px 12px;white-space:normal">Lo tenías aprendido, pero tus últimas respuestas bajaron. Conviene repasarlo.</div>` : ''}
-    ${!(t.bloques || []).length && !extra.length ? `<section class="card col" style="gap:8px"><b>Este tema todavía no tiene contenido</b><span class="small muted" style="line-height:1.5">Cargá tu material o pedile a la IA un primer resumen con tarjetas, quiz y preguntas de oral. Lo que genere queda marcado como "Agregado por IA".</span><div class="btnrow"><a class="btn ghost sm" href="#/cargar">Cargar material</a><button class="btn sm" data-act="gen-tema" data-id="${id}">${I.sparkle} Generar con IA</button></div><div id="gen-out" class="small" style="color:var(--accent)"></div></section>` : ''}
+    ${!bloquesTema(t).length && !extra.length ? `<section class="card col" style="gap:8px"><b>Este tema todavía no tiene contenido</b><span class="small muted" style="line-height:1.5">Cargá tu material o pedile a la IA un primer resumen con tarjetas, quiz y preguntas de oral. Lo que genere queda marcado como "Agregado por IA".</span><div class="btnrow"><a class="btn ghost sm" href="#/cargar">Cargar material</a><button class="btn sm" data-act="gen-tema" data-id="${id}">${I.sparkle} Generar con IA</button></div><div id="gen-out" class="small" style="color:var(--accent)"></div></section>` : ''}
     <article class="col" style="gap:14px">
-      ${(t.bloques || []).map(bloque).join('')}
+      ${bloquesTema(t).map(bloque).join('')}
       ${extra.map(bloqueExtra).join('')}
     </article>
+    ${fuentesTema(t)}
     ${it.oral.length ? `<section class="col" style="gap:8px"><span class="kicker">Preguntas de oral probables</span>
       <div class="card" style="padding:4px 16px">${it.oral.map((o) => `<details class="check" style="display:block"><summary style="font-weight:500;cursor:pointer;list-style-position:outside">${esc(o.q)}</summary><ul style="margin:8px 0 0;padding-left:20px;color:var(--ink2);font-size:14px;line-height:1.5">${(o.guia || []).map((g) => `<li>${esc(g)}</li>`).join('')}</ul></details>`).join('')}</div></section>` : ''}
     <section class="card col" style="gap:10px">
@@ -411,7 +412,25 @@ ROUTES.tema = (id) => {
   cleanup = () => clearTimeout(tm);
 };
 
+// Texto unificado del tema: si existe t.texto (apuntes + cátedra + IA en uno), se parte en bloques con los gráficos en su lugar.
+function bloquesTema(t) {
+  if (!t || !t.texto) return (t && t.bloques) || [];
+  const out = [];
+  t.texto.split(/\[\[grafico:([\w-]+)\]\]/).forEach((p, i) => {
+    if (i % 2) out.push({ src: 'grafico', id: p });
+    else if (p.trim()) out.push({ src: 'texto', md: p.trim() });
+  });
+  return out;
+}
+function fuentesTema(t) {
+  if (!t.texto) return '';
+  const bs = (t.bloques || []).filter((b) => b.src !== 'grafico' && b.md);
+  if (!bs.length) return '';
+  return `<details class="card fuentes" style="padding:4px 16px"><summary style="cursor:pointer;font-weight:500;padding:10px 0">Ver de dónde sale cada parte</summary><div class="col" style="gap:14px;padding:6px 0 14px">${bs.map(bloque).join('')}</div></details>`;
+}
+
 function bloque(b) {
+  if (b.src === 'texto') return `<div class="prose">${md(b.md)}</div>`;
   if (b.src === 'grafico') return renderDiagram(b.id);
   if (b.src === 'catedra') return `<div class="col" style="gap:6px"><span class="src">Material de la cátedra${b.titulo ? ' · ' + esc(b.titulo) : ''}</span><div class="prose">${md(b.md)}</div></div>`;
   if (b.src === 'ia' && b.titulo) return `<section class="ia"><span class="ia-h">${I.sparkle.replace('width="22" height="22"', 'width="14" height="14"')} ${esc(b.titulo)} · completado por IA</span><div class="prose">${md(b.md)}</div></section>`;
@@ -787,7 +806,7 @@ async function generarAudio(id) {
   const ref = TEMAS.get(id);
   const t = ref.tema;
   const charla = state.settings.audioEstilo === 'charla';
-  const base = [...(t.bloques || []), ...(state.extra[id] || [])].map((b) => b.src === 'grafico' ? (DIAGRAMS[b.id] ? `Gráfico: ${DIAGRAMS[b.id].titulo}. ${DIAGRAMS[b.id].uso}` : '') : b.md).join('\n\n');
+  const base = [...bloquesTema(t), ...(state.extra[id] || [])].map((b) => b.src === 'grafico' ? (DIAGRAMS[b.id] ? `Gráfico: ${DIAGRAMS[b.id].titulo}. ${DIAGRAMS[b.id].uso}` : '') : b.md).join('\n\n');
   const orales = items(id).oral.slice(0, 2).map((o) => `Pregunta: ${o.q} Puntos clave: ${(o.guia || []).join('; ')}`).join('\n');
   const setJob = (txt) => { audioJobs.set(id, txt); refreshEscuchar(); };
   try {
@@ -1252,7 +1271,7 @@ async function iaTema(id, modo) {
   const out = $('#ia-out');
   const ref = TEMAS.get(id);
   const t = ref.tema;
-  const base = (t.bloques || []).map((b) => b.md || (DIAGRAMS[b.id] ? DIAGRAMS[b.id].titulo + ': ' + DIAGRAMS[b.id].uso : '')).join('\n\n') + '\n\n' + (state.extra[id] || []).map((b) => b.md).join('\n\n');
+  const base = bloquesTema(t).map((b) => b.md || (DIAGRAMS[b.id] ? DIAGRAMS[b.id].titulo + ': ' + DIAGRAMS[b.id].uso : '')).join('\n\n') + '\n\n' + (state.extra[id] || []).map((b) => b.md).join('\n\n');
   out.innerHTML = `<div class="row small muted"><span class="spinner"></span><span>Pensando...</span></div>`;
   const pedidos = {
     profundizar: 'Explicá este tema de forma más clara y profunda que el resumen: la idea central, cómo se conecta con otros temas de la materia y los errores típicos al explicarlo en un oral. Markdown simple, máximo 350 palabras.',
@@ -1336,7 +1355,7 @@ async function iaFeynman(id) {
   const out = $('#ia-out');
   if (!txt) { toast('Primero escribí o dictá tu explicación.'); return; }
   const t = TEMAS.get(id).tema;
-  const base = (t.bloques || []).map((b) => b.md || (DIAGRAMS[b.id] ? DIAGRAMS[b.id].titulo + ': ' + DIAGRAMS[b.id].uso : '')).join('\n\n');
+  const base = bloquesTema(t).map((b) => b.md || (DIAGRAMS[b.id] ? DIAGRAMS[b.id].titulo + ': ' + DIAGRAMS[b.id].uso : '')).join('\n\n');
   out.innerHTML = `<div class="row small muted"><span class="spinner"></span><span>Leyendo tu explicación...</span></div>`;
   try {
     const r = await G.generate(state.settings, { parts: [{ text: `Un alumno explicó el tema "${t.nombre}" con sus palabras (método Feynman). Material de referencia:\n${base}\n\nExplicación del alumno:\n${txt}\n\nDecile en markdown breve: qué entendió bien, qué conceptos faltaron, si hay errores, y una pregunta para que piense lo que no terminó de entender. En español rioplatense, directo.` }] });
@@ -1353,7 +1372,7 @@ function appURL() { return location.origin + location.pathname.replace(/index\.h
 ROUTES.graficos = () => {
   top = { kicker: 'Para repasar mirando', title: 'Matrices y modelos', back: '#/practicar' };
   const donde = {};
-  for (const [id, ref] of TEMAS) for (const b of ref.tema.bloques || []) if (b.src === 'grafico' && !donde[b.id]) donde[b.id] = id;
+  for (const [id, ref] of TEMAS) for (const b of bloquesTema(ref.tema)) if (b.src === 'grafico' && !donde[b.id]) donde[b.id] = id;
   view.innerHTML = Object.keys(DIAGRAMS).filter((k) => donde[k]).map((k) => `<section class="card col" style="gap:8px">${renderDiagram(k)}<a class="btn ghost sm" style="white-space:normal;height:auto;min-height:40px;padding:8px 14px;text-align:center" href="#/tema/${donde[k]}">Ver el tema: ${esc(TEMAS.get(donde[k]).tema.nombre)}</a></section>`).join('');
 };
 
@@ -1393,7 +1412,7 @@ function barraIA() {
 const STOP = new Set('que como para cual cuales donde cuando porque sobre entre esta este esto estos estas tiene tienen hace hacen desde hasta segun ser son una unos unas los las del con por mas pero sin'.split(' '));
 const palabrasClave = (q) => (q.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').match(/[a-z0-9+]{2,}/g) || []).filter((w) => !STOP.has(w) && (w.length > 2 || /^[a-z]$|^r$|^i$/.test(w)));
 function textoTema(t) {
-  return [...(t.bloques || []), ...(state.extra[t.id] || [])].map((b) => b.md || (b.src === 'grafico' && DIAGRAMS[b.id] ? DIAGRAMS[b.id].titulo + '. ' + DIAGRAMS[b.id].uso : '')).join('\n\n');
+  return [...bloquesTema(t), ...(state.extra[t.id] || [])].map((b) => b.md || (b.src === 'grafico' && DIAGRAMS[b.id] ? DIAGRAMS[b.id].titulo + '. ' + DIAGRAMS[b.id].uso : '')).join('\n\n');
 }
 function buscarLocal(q, temas) {
   const ks = palabrasClave(q);
@@ -1464,7 +1483,7 @@ async function renovarPreguntas(temas) {
     const t = temas[i];
     const ref = TEMAS.get(t.id);
     set(`Escribiendo preguntas nuevas: ${i + 1} de ${temas.length} (${t.nombre})...`);
-    const base = [...(t.bloques || []), ...(state.extra[t.id] || [])].map((b) => b.md || (DIAGRAMS[b.id] ? DIAGRAMS[b.id].titulo + ': ' + DIAGRAMS[b.id].uso : '')).join('\n\n');
+    const base = [...bloquesTema(t), ...(state.extra[t.id] || [])].map((b) => b.md || (DIAGRAMS[b.id] ? DIAGRAMS[b.id].titulo + ': ' + DIAGRAMS[b.id].uso : '')).join('\n\n');
     const viejas = items(t.id).quiz.map((q) => '- ' + q.q).join('\n');
     try {
       const r = await G.generate(state.settings, { json: true, temperature: 0.8, onWait: (sec, prov) => set(prov ? `Probando con ${prov}...` : `Límite gratuito: reintento en ${sec} s...`), parts: [{ text: `Materia: ${ref.materia.nombre}. Tema: ${t.nombre}.
@@ -1732,7 +1751,7 @@ function resumenHTML(m, marcar) {
   return m.unidades.map((u) => `<section class="res-u">
     <h2 class="res-uh">Unidad ${esc(u.num)} · ${esc(u.nombre)}</h2>
     ${u.temas.map((t) => {
-      const bs = [...(t.bloques || []), ...(state.extra[t.id] || [])];
+      const bs = [...bloquesTema(t), ...(state.extra[t.id] || [])];
       const orales = items(t.id).oral;
       return `<article class="res-t" id="res-${t.id}"><h3 class="res-th">${esc(t.nombre)}</h3>
         ${bs.length ? bs.map(blq).join('') : '<p class="muted small">Tema sin contenido todavía.</p>'}
@@ -1782,7 +1801,7 @@ ROUTES.materias = () => {
 };
 
 function temasVacios(m) {
-  return temasDe(m).filter((t) => !(t.bloques || []).length && !(state.extra[t.id] || []).length);
+  return temasDe(m).filter((t) => !bloquesTema(t).length && !(state.extra[t.id] || []).length);
 }
 
 let genTodoEstado = '';
@@ -1914,7 +1933,7 @@ ROUTES.ensayo = (id) => {
   const t = ref.tema;
   const min = ref.materia.exposicionMin || 20;
   top = { kicker: 'Ensayo de la exposición', title: `${min} minutos`, back: `#/tema/${id}` };
-  const secciones = (t.bloques || []).map((b) => b.md).join('\n').split('\n').filter((l) => /^#{1,4}\s/.test(l)).map((l) => l.replace(/^#+\s*/, ''));
+  const secciones = bloquesTema(t).map((b) => b.md).join('\n').split('\n').filter((l) => /^#{1,4}\s/.test(l)).map((l) => l.replace(/^#+\s*/, ''));
   if (!session || session.kind !== 'ensayo' || session.id !== id) session = { kind: 'ensayo', id, start: null, acc: 0, marks: [] };
   const s = session;
   view.innerHTML = `
@@ -1925,7 +1944,7 @@ ROUTES.ensayo = (id) => {
     </section>
     ${secciones.length ? `<div class="card" style="padding:4px 16px">${secciones.map((sec, k) => `<div class="check" style="cursor:default"><span style="width:24px;font-weight:700;color:${k < s.marks.length ? 'var(--ok)' : k === s.marks.length ? 'var(--accent)' : 'var(--muted)'}">${k + 1}</span><span class="grow">${esc(sec)}</span><span class="small muted">${s.marks[k] ? Math.floor(s.marks[k] / 60) + ':' + String(Math.floor(s.marks[k] % 60)).padStart(2, '0') : ''}</span></div>`).join('')}</div>` : ''}
     <button class="btn ghost sm" data-act="en-reset">Reiniciar</button>
-    <article class="prose">${md((t.bloques || []).map((b) => b.md || (DIAGRAMS[b.id] ? DIAGRAMS[b.id].titulo + ': ' + DIAGRAMS[b.id].uso : '')).join('\n\n'))}</article>`;
+    <article class="prose">${md(bloquesTema(t).map((b) => b.md || (DIAGRAMS[b.id] ? DIAGRAMS[b.id].titulo + ': ' + DIAGRAMS[b.id].uso : '')).join('\n\n'))}</article>`;
   const clock = $('#en-clock'), rest = $('#en-rest');
   const tick = () => {
     if (!clock.isConnected) return;
