@@ -8,7 +8,7 @@ import * as player from './player.js';
 import * as sync from './sync.js';
 import { DIAGRAMS, renderDiagram } from './diagrams.js';
 
-export const VERSION = '0.7.0';
+export const VERSION = '0.7.1';
 const $ = (sel, el = document) => el.querySelector(sel);
 const view = $('#view');
 
@@ -452,6 +452,7 @@ function nuevoCuestionario() {
 const hayIA = () => !!(state.settings.geminiKey || state.settings.groqKey || state.settings.openrouterKey);
 
 async function proponerTemas() {
+  if (prop.propio) return proponerVariantes();
   const respuestas = prop.preguntas.map((p, i) => `${p.q} ${(prop.resp[i] || []).join(', ') || 'sin respuesta'}`).join('\n');
   const yaTengo = MATERIAS.map((m) => m.nombre);
   if (hayIA()) {
@@ -470,6 +471,26 @@ Proponé 6 temas concretos y distintos entre sí para aprender de forma autodida
     .sort((a, b) => b.s - a.s).slice(0, 6).map((c) => ({ tema: c.tema, porque: c.s >= 1 ? 'Coincide con lo que marcaste en ' + c.tags.filter((t) => marcadas.includes(t)).slice(0, 2).join(' y ').toLowerCase() + '.' : 'Para ampliar un poco lo que ya sabés.' }));
 }
 
+// Tema propuesto por vos: la IA repregunta para entender a qué te referís y después arma versiones concretas.
+async function aclararTema(texto) {
+  const r = await G.generate(state.settings, { json: true, temperature: 0.5, parts: [{ text: `Soy estudiante universitario en Argentina (negocios internacionales). Quiero aprender por mi cuenta esto: "${texto}".
+Antes de armarme un temario, necesitás entender bien a qué me refiero. Devolvé SOLO JSON: {"entendi": "una oración con lo que entendiste que quiero, en segunda persona", "preguntas": [{"q": "pregunta corta para aclarar", "multi": true o false, "ops": ["opción concreta", "..."]}]}
+Entre 2 y 4 preguntas, de 3 a 5 opciones cada una. Preguntá solo lo que cambia el temario: el alcance o la parte del tema, para qué lo quiero usar, mi nivel, el enfoque (teórico, práctico, con casos) y el contexto (Argentina, otro país, un sector). No preguntes lo que ya está claro en lo que escribí. Español rioplatense.` }] });
+  return { entendi: r.entendi || '', preguntas: (r.preguntas || []).filter((x) => x && x.q && (x.ops || []).length).slice(0, 4) };
+}
+function resumenAclaracion() {
+  const pp = prop.propio;
+  return pp.preguntas.map((p, i) => { const r = [...(pp.resp[i] || []), ...(pp.otro[i] ? [pp.otro[i]] : [])]; return r.length ? `${p.q} ${r.join(', ')}` : ''; }).filter(Boolean).join('. ');
+}
+async function proponerVariantes() {
+  const pp = prop.propio;
+  const r = await G.generate(state.settings, { json: true, temperature: 0.8, parts: [{ text: `Quiero aprender por mi cuenta: "${pp.texto}".
+Lo que aclaré: ${resumenAclaracion() || 'nada más'}.
+Versiones que ya me propusiste y no elegí (no las repitas): ${prop.vistos.join('; ') || 'ninguna'}.
+Proponé de 3 a 5 formas concretas de encarar este tema, distintas entre sí en alcance o enfoque, que respeten lo que aclaré. Devolvé SOLO JSON: {"propuestas": [{"tema": "nombre corto y concreto", "porque": "una oración sobre qué cubre y por qué encaja con lo que aclaré", "semanas": número estimado de semanas}]}. Español rioplatense, sin exagerar.` }] });
+  return (r.propuestas || []).filter((x) => x && x.tema).slice(0, 6);
+}
+
 async function crearAutodidacta(tema, objetivo = '', nivel = 'Desde cero', horas = '4', fecha = '') {
   const r = await G.generate(state.settings, { json: true, parts: [{ text: PROMPT_AUTO(tema, objetivo, nivel, horas) }] });
   const id = 'm' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
@@ -485,8 +506,25 @@ ROUTES.proponer = () => {
   top = { kicker: 'Aprender por mi cuenta', title: 'Qué aprender', back: visibles().length ? '#/materias' : '#/hoy' };
   if (!prop) nuevoCuestionario();
   if (prop.cargando) { view.innerHTML = `<div class="card row small"><span class="spinner"></span><span>${esc(prop.cargando)}</span></div>`; return; }
+  if (prop.propio && !prop.propuestas) {
+    const pp = prop.propio;
+    view.innerHTML = `<section class="card col" style="gap:6px"><span class="small muted">Tu tema</span><b style="font-size:16px">${esc(pp.texto)}</b>${pp.entendi ? `<span class="small" style="color:var(--ink2);line-height:1.45">${esc(pp.entendi)}</span>` : ''}</section>
+      <p class="small muted" style="line-height:1.5;margin:0">Para entender mejor a qué te referís. Respondé lo que quieras; si ninguna opción te representa, escribilo abajo de cada pregunta.</p>
+      ${pp.preguntas.map((p, i) => `<section class="card col" style="gap:8px"><b style="font-size:15px">${esc(p.q)}</b>${p.multi ? '<span class="small muted">Podés elegir varias</span>' : ''}
+        <div class="row" style="gap:6px;flex-wrap:wrap">${p.ops.map((o) => `<button class="fbtn ${(pp.resp[i] || []).includes(o) ? 'on' : ''}" style="height:auto;min-height:36px;white-space:normal;padding:6px 12px;text-align:left" data-act="prop-aop" data-i="${i}" data-o="${esc(o)}">${esc(o)}</button>`).join('')}</div>
+        <input type="text" data-act="prop-otro" data-i="${i}" value="${esc(pp.otro[i] || '')}" placeholder="Otra cosa" autocomplete="off"></section>`).join('')}
+      <button class="btn block" data-act="prop-ver">${I.sparkle} Listo, proponeme cómo encararlo</button>
+      <button class="btn ghost sm" data-act="prop-directo">Armalo así como lo escribí</button>
+      <button class="btn ghost sm" data-act="prop-nuevo">Volver</button>
+      ${prop.error ? `<div class="card small" style="color:#9A1B1B">${esc(prop.error)}</div>` : ''}`;
+    return;
+  }
   if (!prop.propuestas) {
-    view.innerHTML = `<p class="small muted" style="line-height:1.5;margin:0">Cuatro preguntas rápidas. Cada vez que vuelvas te toca otra tanda. Podés marcar más de una opción donde lo dice.</p>
+    view.innerHTML = `<section class="card col" style="gap:8px"><b style="font-size:15px">¿Ya tenés un tema en mente?</b><span class="small muted" style="line-height:1.45">Escribilo como te salga. ${hayIA() ? 'Te hago unas preguntas para entender a qué te referís y te propongo cómo encararlo.' : 'Te llevo a armar el temario con ese tema.'}</span>
+      <input id="prop-tema" type="text" placeholder="Ej: entender cómo funcionan los fondos comunes" autocomplete="off" enterkeyhint="go">
+      <button class="btn sm" data-act="prop-propio">Proponer este tema</button></section>
+    <span class="kicker" style="margin-top:4px">O te propongo yo</span>
+    <p class="small muted" style="line-height:1.5;margin:0">Cuatro preguntas rápidas. Cada vez que vuelvas te toca otra tanda. Podés marcar más de una opción donde lo dice.</p>
       ${prop.preguntas.map((p, i) => `<section class="card col" style="gap:8px"><b style="font-size:15px">${esc(p.q)}</b>${p.multi ? '<span class="small muted">Podés elegir varias</span>' : ''}
         <div class="row" style="gap:6px;flex-wrap:wrap">${p.ops.map((o) => `<button class="fbtn ${(prop.resp[i] || []).includes(o) ? 'on' : ''}" style="height:auto;min-height:36px;white-space:normal;padding:6px 12px;text-align:left" data-act="prop-op" data-i="${i}" data-o="${esc(o)}">${esc(o)}</button>`).join('')}</div></section>`).join('')}
       <button class="btn block" data-act="prop-ver">${I.sparkle} Proponeme temas</button>
@@ -495,11 +533,12 @@ ROUTES.proponer = () => {
     return;
   }
   const n = prop.sel.size;
-  view.innerHTML = `<p class="small muted" style="line-height:1.5;margin:0">Elegí los que quieras: ninguno, uno, varios o todos. ${hayIA() ? 'Con cada uno se arma un temario de aprendizaje y queda como materia autodidacta.' : 'Sin clave de IA, te llevo a la pantalla de aprendizaje propio con el tema cargado.'}</p>
+  view.innerHTML = `${prop.propio ? `<section class="card col" style="gap:4px"><span class="small muted">Formas de encarar</span><b>${esc(prop.propio.texto)}</b></section>` : ''}<p class="small muted" style="line-height:1.5;margin:0">Elegí los que quieras: ninguno, uno, varios o todos. ${hayIA() ? 'Con cada uno se arma un temario de aprendizaje y queda como materia autodidacta.' : 'Sin clave de IA, te llevo a la pantalla de aprendizaje propio con el tema cargado.'}</p>
     <div class="card" style="padding:4px 16px">${prop.propuestas.map((x, k) => `<label class="check" style="align-items:flex-start;gap:12px;padding:12px 0"><input type="checkbox" data-act="prop-sel" data-k="${k}" ${prop.sel.has(k) ? 'checked' : ''} style="margin-top:3px"><span class="col" style="gap:3px"><b style="font-size:15px">${esc(x.tema)}</b>${x.porque ? `<span class="small muted" style="line-height:1.45">${esc(x.porque)}${x.semanas ? ` Unas ${esc(x.semanas)} semanas.` : ''}</span>` : ''}</span></label>`).join('')}</div>
     <div class="btnrow"><button class="btn" data-act="prop-crear" ${n ? '' : 'disabled'}>${n ? `Empezar ${n === 1 ? 'este' : `estos ${n}`}` : 'Elegí al menos uno'}</button><button class="btn ghost" data-act="prop-todos">${n === prop.propuestas.length ? 'Ninguno' : 'Todos'}</button></div>
     <button class="btn ghost block" data-act="prop-otros">Ninguno me convence: proponé otros</button>
-    <button class="btn ghost sm" data-act="prop-nuevo">Volver a empezar con otras preguntas</button>
+    ${prop.propio ? `<button class="btn ghost sm" data-act="prop-reaclarar">Cambiar mis respuestas</button>` : ''}
+    <button class="btn ghost sm" data-act="prop-nuevo">Volver a empezar</button>
     ${prop.error ? `<div class="card small" style="color:#9A1B1B">${esc(prop.error)}</div>` : ''}`;
 };
 
@@ -512,7 +551,25 @@ async function propAccion(act, el) {
     prop.resp[i] = p.multi ? (cur.includes(o) ? cur.filter((x) => x !== o) : [...cur, o]) : (cur.includes(o) ? [] : [o]);
     const y = window.scrollY; ROUTES.proponer(); window.scrollTo(0, y); return;
   }
+  if (act === 'prop-propio') {
+    const texto = ($('#prop-tema')?.value || '').trim();
+    if (!texto) { toast('Escribí el tema.'); return; }
+    if (!hayIA()) { sessionStorage.setItem('au-prefill', texto); location.hash = '#/materia/auto'; return; }
+    prop.cargando = 'Leyendo tu tema...'; prop.error = ''; ROUTES.proponer();
+    try { const a = await aclararTema(texto); prop.propio = { texto, entendi: a.entendi, preguntas: a.preguntas, resp: {}, otro: {} }; prop.vistos = []; if (!a.preguntas.length) { prop.cargando = false; return propAccion('prop-ver'); } }
+    catch (e) { prop.error = e.message; }
+    prop.cargando = false; route(); return;
+  }
+  if (act === 'prop-aop') {
+    const i = +el.dataset.i, o = el.dataset.o, pp = prop.propio, p = pp.preguntas[i];
+    const cur = pp.resp[i] || [];
+    pp.resp[i] = p.multi ? (cur.includes(o) ? cur.filter((x) => x !== o) : [...cur, o]) : (cur.includes(o) ? [] : [o]);
+    const y = window.scrollY; ROUTES.proponer(); window.scrollTo(0, y); return;
+  }
+  if (act === 'prop-reaclarar') { prop.propuestas = null; prop.sel = new Set(); route(); return; }
+  if (act === 'prop-directo') { prop.propuestas = [{ tema: prop.propio.texto }]; prop.sel = new Set([0]); return propAccion('prop-crear'); }
   if (act === 'prop-ver' || act === 'prop-otros') {
+    if (prop.propio) document.querySelectorAll('input[data-act=prop-otro]').forEach((x) => { prop.propio.otro[+x.dataset.i] = x.value.trim(); });
     if (act === 'prop-otros' && prop.propuestas) prop.vistos.push(...prop.propuestas.map((x) => x.tema));
     prop.cargando = 'Buscando temas que te encajen...'; prop.error = ''; ROUTES.proponer();
     try { prop.propuestas = await proponerTemas(); prop.sel = new Set(); if (!prop.propuestas.length) prop.error = 'No quedan propuestas nuevas en la lista sin IA. Probá con otras preguntas.'; }
@@ -527,7 +584,7 @@ async function propAccion(act, el) {
     const h = Object.values(prop.resp).flat().map((x) => horas[x]).find(Boolean) || '4';
     const hechos = [];
     try {
-      for (const [k, x] of elegidos.entries()) { prop.cargando = `Armando el temario ${k + 1} de ${elegidos.length}: ${x.tema}...`; ROUTES.proponer(); const m = await crearAutodidacta(x.tema, '', 'Desde cero', h); hechos.push(m); }
+      for (const [k, x] of elegidos.entries()) { prop.cargando = `Armando el temario ${k + 1} de ${elegidos.length}: ${x.tema}...`; ROUTES.proponer(); const m = await crearAutodidacta(x.tema, prop.propio ? [prop.propio.texto, resumenAclaracion()].filter(Boolean).join('. ') : '', 'Desde cero', h); hechos.push(m); }
     } catch (e) { prop.error = `${hechos.length ? `Se armaron ${hechos.length}. ` : ''}${e.message}`; }
     prop.cargando = false;
     if (hechos.length) { state.settings.materia = hechos[0].id; save('settings'); prop = null; toast(hechos.length === 1 ? 'Materia creada' : `${hechos.length} materias creadas`); location.hash = '#/temario'; }
@@ -2409,7 +2466,7 @@ document.addEventListener('click', async (ev) => {
     case 'aprobar-form': if (el.dataset.id) sessionStorage.setItem('aprobar', el.dataset.id); else sessionStorage.removeItem('aprobar'); route(); break;
     case 'aprobar-ok': { setEstadoMat(el.dataset.id, 'aprobada', { nota: ($('#ap-nota')?.value || '').trim(), fecha: $('#ap-fecha')?.value || '' }); sessionStorage.removeItem('aprobar'); toast('Materia aprobada'); route(); break; }
     case 'cursa': { const id = el.dataset.id, d = +el.dataset.d; const cu = state.settings.cursada || {}; const ds = new Set(cursada(id)); ds.has(d) ? ds.delete(d) : ds.add(d); cu[id] = { dias: [...ds].sort(), t: Date.now() }; state.settings.cursada = cu; save('settings'); route(); break; }
-    case 'prop-nuevo': case 'prop-op': case 'prop-ver': case 'prop-otros': case 'prop-todos': case 'prop-crear': await propAccion(act, el); break;
+    case 'prop-propio': case 'prop-aop': case 'prop-reaclarar': case 'prop-directo': case 'prop-nuevo': case 'prop-op': case 'prop-ver': case 'prop-otros': case 'prop-todos': case 'prop-crear': await propAccion(act, el); break;
     case 'plan-filtro': sessionStorage.setItem('plan-filtro', el.dataset.v); route(); break;
     case 'del-materia': if (confirm('¿Borrar esta materia y su contenido? Tu avance en ella se pierde.')) { const l = ((await kv.get('materias')) || []).filter((x) => x.id !== el.dataset.id); await kv.set('materias', l); state.tomb[el.dataset.id] = Date.now(); save('tomb'); if (state.settings.materia === el.dataset.id) state.settings.materia = ''; save('settings'); await loadContent(); route(); } break;
     case 'gen-tema': { const out = $('#gen-out'); out.textContent = 'Generando...'; try { await generarContenidoTema(el.dataset.id, (sec, prov) => { out.textContent = prov ? `Probando con ${prov}...` : `Límite gratuito: reintento en ${sec} s...`; }); route(); } catch (e) { out.textContent = e.message; } break; }
@@ -2486,6 +2543,7 @@ document.addEventListener('change', async (ev) => {
   const el = ev.target;
   if (el.dataset.act === 'oral-check' && session) { session.checked[el.dataset.k] = el.checked; return; }
   if (el.dataset.act === 'bq-todas') { busq.todas = el.checked; ROUTES.buscar(); return; }
+  if (el.dataset.act === 'prop-otro' && prop?.propio) { prop.propio.otro[+el.dataset.i] = el.value.trim(); return; }
   if (el.dataset.act === 'prop-sel') { const k = +el.dataset.k; el.checked ? prop.sel.add(k) : prop.sel.delete(k); const y = window.scrollY; ROUTES.proponer(); window.scrollTo(0, y); return; }
   if (el.dataset.act === 'res-marcar') { sessionStorage.setItem('res-marcar', el.checked ? 'si' : 'no'); route(); return; }
   if (el.dataset.act === 'set') { state.settings[el.dataset.k] = el.value.trim(); if (el.dataset.k === 'groqKey') state.settings.groqModel = ''; if (el.dataset.k === 'openrouterKey') state.settings.openrouterModel = ''; save('settings'); toast('Guardado'); return; }
