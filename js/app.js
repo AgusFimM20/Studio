@@ -8,7 +8,7 @@ import * as player from './player.js';
 import * as sync from './sync.js';
 import { DIAGRAMS, renderDiagram } from './diagrams.js';
 
-export const VERSION = '0.6.9';
+export const VERSION = '0.7.0';
 const $ = (sel, el = document) => el.querySelector(sel);
 const view = $('#view');
 
@@ -262,7 +262,7 @@ async function route() {
   if (cleanup) { try { cleanup(); } catch (e) {} cleanup = null; }
   top = { kicker: '', title: '', back: null };
   let fn = ROUTES[name] || ROUTES.hoy;
-  if (!materiaActual() && !['mas', 'materias', 'materia', 'ajustes'].includes(name)) fn = ROUTES.sinMaterias;
+  if (!materiaActual() && !['mas', 'materias', 'materia', 'ajustes', 'tema', 'buscar', 'proponer'].includes(name)) fn = ROUTES.sinMaterias;
   view.innerHTML = '';
   await fn(...rest.map(decodeURIComponent));
   renderTop();
@@ -333,7 +333,8 @@ ${planHoyHTML(m, plan, porDia, dias)}
 ROUTES.sinMaterias = () => {
   top = { kicker: fechaLarga(), title: 'Hoy' };
   const c = cerradas();
-  view.innerHTML = `<section class="card col" style="gap:10px"><b>No tenés materias activas</b><span class="small muted" style="line-height:1.5">${c.length ? `Tenés ${c.length} cerrada${c.length > 1 ? 's' : ''}. ` : ''}Agregá una materia nueva o reactivá una desde Materias.</span><div class="btnrow"><a class="btn sm" href="#/materias">Ir a Materias</a><a class="btn ghost sm" href="#/materia">${I.plus} Nueva materia</a></div></section>`;
+  view.innerHTML = `<section class="card col" style="gap:10px"><b>No tenés materias activas</b><span class="small muted" style="line-height:1.5">${c.length ? `Tenés ${c.length} cerrada${c.length > 1 ? 's' : ''}. ` : ''}Agregá una materia nueva o reactivá una desde Materias.</span><div class="btnrow"><a class="btn ghost sm" href="#/materias">Ir a Materias</a><a class="btn ghost sm" href="#/materia">${I.plus} Nueva materia</a></div></section>
+  <a class="card row" href="#/proponer" data-act="prop-nuevo"><span class="playbtn">${I.sparkle}</span><span class="col grow" style="gap:2px"><b>Elegí algo nuevo para aprender</b><span class="small muted">Unas preguntas rápidas y te propongo temas para estudiar por tu cuenta</span></span></a>`;
 };
 
 // Plan del día para todas las materias activas (y pendientes con fecha de examen).
@@ -375,7 +376,7 @@ function planHoyHTML(m, plan, porDia, dias) {
       <span class="kicker">Para hoy${dias && dias > 0 ? ` · ${porDia} temas por día para llegar ${m.tipo === 'autodidacta' ? 'a tu meta' : 'al examen'}` : ', según tu avance'}</span>
       ${x && (x.cursaHoy || x.cursaMan) ? `<div class="row" style="gap:6px;flex-wrap:wrap">${x.motivos.filter((k) => k[1].includes('cursás')).map(([c, t]) => `<span class="chip ${c}">${t}</span>`).join('')}</div>` : ''}
       <div class="card" style="padding:4px 0">
-        ${plan.length ? '' : '<div class="empty">Todo aprendido. Hacé un simulacro para confirmarlo.</div>'}${plan.map(filaTema).join('')}
+        ${plan.length ? '' : '<div class="empty">Todo aprendido. Hacé un simulacro para confirmarlo, o <a href="#/proponer" data-act="prop-nuevo" style="color:var(--accent);font-weight:600">elegí algo nuevo para aprender</a>.</div>'}${plan.map(filaTema).join('')}
       </div>
       ${pendientesSinFecha(todas)}
     </section>`;
@@ -397,6 +398,141 @@ function filaTema(t) { return `<a class="topic" href="#/tema/${t.id}" style="bor
 function pendientesSinFecha(todas) {
   const f = todas.filter((x) => x.fuera);
   return f.length ? `<a class="card row" href="#/materias" style="padding:12px 14px"><span class="col grow" style="gap:2px"><b style="font-size:14px">Pendiente${f.length > 1 ? 's' : ''} de retomar: ${f.map((x) => esc(x.m.nombre)).join(', ')}</b><span class="small muted">Poné la fecha de la próxima mesa para sumarla al plan.</span></span></a>` : '';
+}
+
+
+// ---------- Cuestionario para proponer temas de aprendizaje autodidacta ----------
+const PREGUNTAS_PROP = [
+  { q: '¿Para qué querés aprender algo nuevo ahora?', multi: true, ops: ['Para el trabajo', 'Para conseguir otro trabajo', 'Para un emprendimiento', 'Por curiosidad', 'Para la tesis o un posgrado', 'Para manejar mejor mi plata'] },
+  { q: '¿Qué áreas te atraen?', multi: true, ops: ['Comercio exterior', 'Finanzas e inversiones', 'Datos y tecnología', 'Idiomas', 'Marketing y ventas', 'Gestión de personas', 'Derecho y contratos', 'Economía y geopolítica'] },
+  { q: '¿Cuánto tiempo le podés dar por semana?', ops: ['Menos de 2 horas', 'De 2 a 4 horas', 'De 4 a 8 horas', 'Más de 8 horas'] },
+  { q: '¿Qué preferís que te deje lo que aprendas?', ops: ['Una herramienta que pueda usar ya', 'Entender cómo funciona algo', 'Un certificado o algo para mostrar en el CV', 'Un proyecto propio terminado'] },
+  { q: '¿Cómo te gusta aprender?', multi: true, ops: ['Leyendo resúmenes', 'Escuchando audios', 'Haciendo ejercicios', 'Con casos reales', 'Con un proyecto práctico'] },
+  { q: '¿Qué tan técnico puede ser?', ops: ['Nada técnico', 'Algo de números o planillas', 'Con programación si hace falta'] },
+  { q: '¿Qué te gustaría poder hacer en seis meses?', multi: true, ops: ['Armar un análisis con datos', 'Negociar con clientes de otro país', 'Invertir mis ahorros con criterio', 'Presentar y defender una idea', 'Liderar un equipo', 'Lanzar un producto o servicio'] },
+  { q: '¿Con qué arrancarías el día libre?', ops: ['Una planilla o un tablero', 'Un libro o un artículo', 'Un podcast', 'Un video tutorial', 'Charlar con alguien que sabe'] },
+  { q: '¿Qué tema de la facultad te quedó picando?', multi: true, ops: ['Estrategia y competencia', 'Comercio internacional', 'Finanzas', 'Marketing', 'Economía', 'Derecho', 'Ninguno en particular'] },
+  { q: '¿Querés algo relacionado con lo que ya estudiaste o algo distinto?', ops: ['Bien relacionado', 'Un poco relacionado', 'Algo completamente distinto'] },
+  { q: '¿Qué nivel de desafío buscás?', ops: ['Algo liviano', 'Un desafío intermedio', 'Algo difícil que me exija'] },
+  { q: '¿En qué contexto lo usarías?', multi: true, ops: ['En una empresa grande', 'En una pyme', 'Trabajando por mi cuenta', 'En el exterior', 'En mi vida personal'] },
+];
+const CATALOGO_PROP = [
+  { tema: 'Incoterms 2020 y operatoria de comercio exterior', tags: ['Comercio exterior', 'Comercio internacional', 'Negociar con clientes de otro país', 'Para el trabajo', 'Una herramienta que pueda usar ya'] },
+  { tema: 'Excel avanzado para análisis de negocios', tags: ['Datos y tecnología', 'Algo de números o planillas', 'Una planilla o un tablero', 'Una herramienta que pueda usar ya', 'Para el trabajo'] },
+  { tema: 'Power BI desde cero', tags: ['Datos y tecnología', 'Armar un análisis con datos', 'Una planilla o un tablero', 'Un certificado o algo para mostrar en el CV'] },
+  { tema: 'SQL para análisis de datos', tags: ['Datos y tecnología', 'Con programación si hace falta', 'Armar un análisis con datos'] },
+  { tema: 'Python para análisis de datos', tags: ['Datos y tecnología', 'Con programación si hace falta', 'Armar un análisis con datos', 'Algo difícil que me exija'] },
+  { tema: 'Finanzas personales e inversiones en Argentina', tags: ['Finanzas e inversiones', 'Finanzas', 'Para manejar mejor mi plata', 'Invertir mis ahorros con criterio', 'En mi vida personal'] },
+  { tema: 'Valuación de empresas y finanzas corporativas', tags: ['Finanzas e inversiones', 'Finanzas', 'Algo de números o planillas', 'Algo difícil que me exija'] },
+  { tema: 'Inglés para negocios internacionales', tags: ['Idiomas', 'Negociar con clientes de otro país', 'En el exterior', 'Para conseguir otro trabajo'] },
+  { tema: 'Portugués para negocios con Brasil', tags: ['Idiomas', 'Comercio exterior', 'Negociar con clientes de otro país', 'Algo completamente distinto'] },
+  { tema: 'Negociación internacional', tags: ['Comercio exterior', 'Negociar con clientes de otro país', 'Presentar y defender una idea', 'Con casos reales'] },
+  { tema: 'Marketing digital para pymes', tags: ['Marketing y ventas', 'Marketing', 'En una pyme', 'Para un emprendimiento', 'Lanzar un producto o servicio'] },
+  { tema: 'Ventas B2B y gestión de clientes (CRM)', tags: ['Marketing y ventas', 'Para el trabajo', 'En una empresa grande'] },
+  { tema: 'Liderazgo y gestión de equipos', tags: ['Gestión de personas', 'Liderar un equipo', 'Para el trabajo', 'En una empresa grande'] },
+  { tema: 'Oratoria y presentaciones efectivas', tags: ['Presentar y defender una idea', 'Para la tesis o un posgrado', 'Algo liviano', 'Escuchando audios'] },
+  { tema: 'Contratos comerciales internacionales', tags: ['Derecho y contratos', 'Derecho', 'Comercio exterior', 'Negociar con clientes de otro país'] },
+  { tema: 'Régimen aduanero argentino', tags: ['Comercio exterior', 'Comercio internacional', 'Derecho y contratos', 'Para el trabajo', 'Bien relacionado'] },
+  { tema: 'Geopolítica y comercio mundial', tags: ['Economía y geopolítica', 'Economía', 'Entender cómo funciona algo', 'Por curiosidad', 'Un podcast'] },
+  { tema: 'Macroeconomía argentina para entender las noticias', tags: ['Economía y geopolítica', 'Economía', 'Entender cómo funciona algo', 'Por curiosidad', 'En mi vida personal'] },
+  { tema: 'Modelo de negocio y Lean Startup aplicado', tags: ['Para un emprendimiento', 'Lanzar un producto o servicio', 'Estrategia y competencia', 'Un proyecto propio terminado', 'Trabajando por mi cuenta'] },
+  { tema: 'Gestión de proyectos con métodos ágiles (Scrum)', tags: ['Gestión de personas', 'Para el trabajo', 'Un certificado o algo para mostrar en el CV', 'Liderar un equipo'] },
+  { tema: 'Logística internacional y cadena de suministro', tags: ['Comercio exterior', 'Comercio internacional', 'Para el trabajo', 'En una empresa grande'] },
+  { tema: 'Inteligencia artificial aplicada al trabajo', tags: ['Datos y tecnología', 'Una herramienta que pueda usar ya', 'Por curiosidad', 'Algo liviano'] },
+  { tema: 'Estrategia competitiva con casos de empresas', tags: ['Estrategia y competencia', 'Con casos reales', 'Bien relacionado', 'Entender cómo funciona algo'] },
+  { tema: 'Metodología de investigación para posgrado', tags: ['Para la tesis o un posgrado', 'Leyendo resúmenes', 'Un poco relacionado'] },
+  { tema: 'Mercado de capitales y bolsa', tags: ['Finanzas e inversiones', 'Finanzas', 'Invertir mis ahorros con criterio', 'Algo de números o planillas'] },
+  { tema: 'Diseño de presentaciones y visualización de datos', tags: ['Presentar y defender una idea', 'Armar un análisis con datos', 'Nada técnico', 'Una planilla o un tablero'] },
+];
+let prop = null; // { preguntas, resp, propuestas, sel, vistos, cargando, error }
+function nuevoCuestionario() {
+  const pool = [...PREGUNTAS_PROP].sort(() => Math.random() - 0.5).slice(0, 4);
+  prop = { preguntas: pool.map((p) => ({ ...p, ops: [...p.ops].sort(() => Math.random() - 0.5) })), resp: {}, propuestas: null, sel: new Set(), vistos: (prop && prop.vistos) || [], cargando: false, error: '' };
+}
+const hayIA = () => !!(state.settings.geminiKey || state.settings.groqKey || state.settings.openrouterKey);
+
+async function proponerTemas() {
+  const respuestas = prop.preguntas.map((p, i) => `${p.q} ${(prop.resp[i] || []).join(', ') || 'sin respuesta'}`).join('\n');
+  const yaTengo = MATERIAS.map((m) => m.nombre);
+  if (hayIA()) {
+    const r = await G.generate(state.settings, { json: true, temperature: 0.9, parts: [{ text: `Soy estudiante universitario en Argentina (carrera de negocios internacionales). Quiero aprender algo nuevo por mi cuenta. Mis respuestas a un cuestionario:
+${respuestas}
+Materias o temas que ya tengo: ${yaTengo.join('; ') || 'ninguno'}.
+Temas que ya me propusiste y no elegí (no los repitas): ${prop.vistos.join('; ') || 'ninguno'}.
+Proponé 6 temas concretos y distintos entre sí para aprender de forma autodidacta. Devolvé SOLO JSON: {"propuestas": [{"tema": "nombre corto y concreto", "porque": "una oración sobre por qué encaja con mis respuestas", "semanas": número estimado de semanas}]}. Español rioplatense, sin exagerar.` }] });
+    const l = (r.propuestas || []).filter((x) => x && x.tema).slice(0, 8);
+    if (l.length) return l;
+  }
+  // Sin IA: catálogo local puntuado por las respuestas
+  const marcadas = Object.values(prop.resp).flat();
+  return CATALOGO_PROP.filter((c) => !prop.vistos.includes(c.tema) && !yaTengo.includes(c.tema))
+    .map((c) => ({ ...c, s: c.tags.filter((t) => marcadas.includes(t)).length + Math.random() * 0.5 }))
+    .sort((a, b) => b.s - a.s).slice(0, 6).map((c) => ({ tema: c.tema, porque: c.s >= 1 ? 'Coincide con lo que marcaste en ' + c.tags.filter((t) => marcadas.includes(t)).slice(0, 2).join(' y ').toLowerCase() + '.' : 'Para ampliar un poco lo que ya sabés.' }));
+}
+
+async function crearAutodidacta(tema, objetivo = '', nivel = 'Desde cero', horas = '4', fecha = '') {
+  const r = await G.generate(state.settings, { json: true, parts: [{ text: PROMPT_AUTO(tema, objetivo, nivel, horas) }] });
+  const id = 'm' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
+  const romanos = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X'];
+  const mat = { id, nombre: r.nombre || tema, propia: true, tipo: 'autodidacta', objetivo, nivel, examen: { tipo: 'meta', fecha }, t: Date.now(),
+    unidades: (r.unidades || []).map((u, i) => ({ id: `${id}-u${i + 1}`, num: romanos[i] || String(i + 1), nombre: u.nombre, temas: (u.temas || []).map((x, j) => ({ id: `${id}-u${i + 1}-t${j + 1}`, nombre: typeof x === 'string' ? x : x.nombre, bloques: [], tarjetas: [], quiz: [], oral: [] })) })) };
+  if (!mat.unidades.length) throw new Error('La respuesta no trajo unidades.');
+  await guardarMateria(mat);
+  return mat;
+}
+
+ROUTES.proponer = () => {
+  top = { kicker: 'Aprender por mi cuenta', title: 'Qué aprender', back: visibles().length ? '#/materias' : '#/hoy' };
+  if (!prop) nuevoCuestionario();
+  if (prop.cargando) { view.innerHTML = `<div class="card row small"><span class="spinner"></span><span>${esc(prop.cargando)}</span></div>`; return; }
+  if (!prop.propuestas) {
+    view.innerHTML = `<p class="small muted" style="line-height:1.5;margin:0">Cuatro preguntas rápidas. Cada vez que vuelvas te toca otra tanda. Podés marcar más de una opción donde lo dice.</p>
+      ${prop.preguntas.map((p, i) => `<section class="card col" style="gap:8px"><b style="font-size:15px">${esc(p.q)}</b>${p.multi ? '<span class="small muted">Podés elegir varias</span>' : ''}
+        <div class="row" style="gap:6px;flex-wrap:wrap">${p.ops.map((o) => `<button class="fbtn ${(prop.resp[i] || []).includes(o) ? 'on' : ''}" style="height:auto;min-height:36px;white-space:normal;padding:6px 12px;text-align:left" data-act="prop-op" data-i="${i}" data-o="${esc(o)}">${esc(o)}</button>`).join('')}</div></section>`).join('')}
+      <button class="btn block" data-act="prop-ver">${I.sparkle} Proponeme temas</button>
+      <button class="btn ghost sm" data-act="prop-nuevo">Otras preguntas</button>
+      ${prop.error ? `<div class="card small" style="color:#9A1B1B">${esc(prop.error)}</div>` : ''}`;
+    return;
+  }
+  const n = prop.sel.size;
+  view.innerHTML = `<p class="small muted" style="line-height:1.5;margin:0">Elegí los que quieras: ninguno, uno, varios o todos. ${hayIA() ? 'Con cada uno se arma un temario de aprendizaje y queda como materia autodidacta.' : 'Sin clave de IA, te llevo a la pantalla de aprendizaje propio con el tema cargado.'}</p>
+    <div class="card" style="padding:4px 16px">${prop.propuestas.map((x, k) => `<label class="check" style="align-items:flex-start;gap:12px;padding:12px 0"><input type="checkbox" data-act="prop-sel" data-k="${k}" ${prop.sel.has(k) ? 'checked' : ''} style="margin-top:3px"><span class="col" style="gap:3px"><b style="font-size:15px">${esc(x.tema)}</b>${x.porque ? `<span class="small muted" style="line-height:1.45">${esc(x.porque)}${x.semanas ? ` Unas ${esc(x.semanas)} semanas.` : ''}</span>` : ''}</span></label>`).join('')}</div>
+    <div class="btnrow"><button class="btn" data-act="prop-crear" ${n ? '' : 'disabled'}>${n ? `Empezar ${n === 1 ? 'este' : `estos ${n}`}` : 'Elegí al menos uno'}</button><button class="btn ghost" data-act="prop-todos">${n === prop.propuestas.length ? 'Ninguno' : 'Todos'}</button></div>
+    <button class="btn ghost block" data-act="prop-otros">Ninguno me convence: proponé otros</button>
+    <button class="btn ghost sm" data-act="prop-nuevo">Volver a empezar con otras preguntas</button>
+    ${prop.error ? `<div class="card small" style="color:#9A1B1B">${esc(prop.error)}</div>` : ''}`;
+};
+
+async function propAccion(act, el) {
+  if (act === 'prop-nuevo') { nuevoCuestionario(); if (location.hash !== '#/proponer') location.hash = '#/proponer'; else route(); return; }
+  if (!prop) nuevoCuestionario();
+  if (act === 'prop-op') {
+    const i = +el.dataset.i, o = el.dataset.o, p = prop.preguntas[i];
+    const cur = prop.resp[i] || [];
+    prop.resp[i] = p.multi ? (cur.includes(o) ? cur.filter((x) => x !== o) : [...cur, o]) : (cur.includes(o) ? [] : [o]);
+    const y = window.scrollY; ROUTES.proponer(); window.scrollTo(0, y); return;
+  }
+  if (act === 'prop-ver' || act === 'prop-otros') {
+    if (act === 'prop-otros' && prop.propuestas) prop.vistos.push(...prop.propuestas.map((x) => x.tema));
+    prop.cargando = 'Buscando temas que te encajen...'; prop.error = ''; ROUTES.proponer();
+    try { prop.propuestas = await proponerTemas(); prop.sel = new Set(); if (!prop.propuestas.length) prop.error = 'No quedan propuestas nuevas en la lista sin IA. Probá con otras preguntas.'; }
+    catch (e) { prop.error = e.message; }
+    prop.cargando = false; route(); return;
+  }
+  if (act === 'prop-todos') { prop.sel = prop.sel.size === prop.propuestas.length ? new Set() : new Set(prop.propuestas.map((_, k) => k)); ROUTES.proponer(); return; }
+  if (act === 'prop-crear') {
+    const elegidos = [...prop.sel].map((k) => prop.propuestas[k]);
+    if (!hayIA()) { sessionStorage.setItem('au-prefill', elegidos[0].tema); location.hash = '#/materia/auto'; return; }
+    const horas = { 'Menos de 2 horas': '2', 'De 2 a 4 horas': '3', 'De 4 a 8 horas': '6', 'Más de 8 horas': '10' };
+    const h = Object.values(prop.resp).flat().map((x) => horas[x]).find(Boolean) || '4';
+    const hechos = [];
+    try {
+      for (const [k, x] of elegidos.entries()) { prop.cargando = `Armando el temario ${k + 1} de ${elegidos.length}: ${x.tema}...`; ROUTES.proponer(); const m = await crearAutodidacta(x.tema, '', 'Desde cero', h); hechos.push(m); }
+    } catch (e) { prop.error = `${hechos.length ? `Se armaron ${hechos.length}. ` : ''}${e.message}`; }
+    prop.cargando = false;
+    if (hechos.length) { state.settings.materia = hechos[0].id; save('settings'); prop = null; toast(hechos.length === 1 ? 'Materia creada' : `${hechos.length} materias creadas`); location.hash = '#/temario'; }
+    else route();
+  }
 }
 
 ROUTES.temario = () => {
@@ -1275,7 +1411,7 @@ ROUTES.materia = (tipo) => {
   if (tipo === 'auto') {
     view.innerHTML = `${tabs}
       <p class="small muted" style="line-height:1.5">Para algo que estudiás por tu cuenta, sin programa. Contale a la IA qué querés aprender y arma un temario progresivo: primero lo esencial, después profundiza. Después genera el contenido de cada tema.</p>
-      <label class="lbl" for="au-t">¿Qué querés aprender?</label><input id="au-t" type="text" placeholder="Ej: Incoterms 2020, Power BI, inglés para negocios">
+      <label class="lbl" for="au-t">¿Qué querés aprender?</label><input id="au-t" type="text" value="${esc(sessionStorage.getItem('au-prefill') || '')}" placeholder="Ej: Incoterms 2020, Power BI, inglés para negocios">
       <label class="lbl" for="au-o">¿Para qué? (opcional)</label><input id="au-o" type="text" placeholder="Ej: para trabajar en una importadora">
       <div class="grid2"><div class="col"><label class="lbl" for="au-n">Nivel</label><select id="au-n"><option>Desde cero</option><option>Algo sé</option><option>Avanzado</option></select></div>
       <div class="col"><label class="lbl" for="au-h">Horas por semana</label><input id="au-h" type="text" inputmode="numeric" value="4"></div></div>
@@ -1681,15 +1817,18 @@ ROUTES.buscar = () => {
   top = { kicker: 'Temas y palabras', title: 'Buscar' };
   view.innerHTML = `
     <div class="row" style="gap:8px"><input id="bq" type="search" value="${esc(busq.q)}" autocomplete="off" enterkeyhint="search" style="flex:1" aria-label="Buscar"></div>
-    ${MATERIAS.length > 1 ? `<label class="check" style="border:none;padding:0"><input type="checkbox" data-act="bq-todas" ${busq.todas ? 'checked' : ''}><span>Buscar en todas las materias</span></label>` : ''}
+    ${cerradas().length ? `<label class="check" style="border:none;padding:0"><input type="checkbox" data-act="bq-todas" ${busq.todas ? 'checked' : ''}><span>Incluir materias cerradas (aprobadas y archivadas)</span></label>` : ''}
     <div id="bq-res" class="col" style="gap:8px"></div>`;
   const inp = $('#bq');
   const pintar = () => {
     busq.q = inp.value;
-    const r = buscar(busq.q, busq.todas ? MATERIAS : [materiaActual()]);
+    const cur = materiaActual();
+    const orden = [...(cur ? [cur] : []), ...visibles().filter((x) => x !== cur), ...(busq.todas ? cerradas() : [])];
+    const r = orden.flatMap((mm) => buscar(busq.q, [mm]));
+    const varias = new Set(r.map((x) => x.m.id)).size > 1;
     $('#bq-res').innerHTML = busq.q.trim().length < 2 ? '<p class="small muted">Escribí un tema o una palabra: por ejemplo un autor, una matriz o un concepto. Busca en los títulos, los resúmenes, el material de la cátedra, tus agregados y las tarjetas.</p>'
-      : r.length ? `<span class="small muted">${r.length} ${r.length === 1 ? 'tema' : 'temas'}</span>` + r.map((x) => `<a class="card col" href="#/tema/${x.t.id}" data-act="bq-ir" style="gap:4px;padding:12px 14px"><span class="small muted">${busq.todas ? esc(x.m.nombre) + ' · ' : ''}Unidad ${esc(x.u.num)}</span><b style="font-size:15px">${resaltar(x.t.nombre, busq.q)}</b><span class="small" style="color:var(--ink2);line-height:1.45">${resaltar(x.frag, busq.q)}</span></a>`).join('')
-      : '<p class="small muted">No encontré nada. Probá con otra palabra o sin acentos.</p>';
+      : r.length ? `<span class="small muted">${r.length} ${r.length === 1 ? 'tema' : 'temas'}</span>` + r.map((x) => `<a class="card col" href="#/tema/${x.t.id}" data-act="bq-ir" style="gap:4px;padding:12px 14px"><span class="small muted">${varias || x.m !== cur ? esc(x.m.nombre) + (['aprobada', 'archivada'].includes(estadoMat(x.m.id)) ? ' (cerrada)' : '') + ' · ' : ''}Unidad ${esc(x.u.num)}</span><b style="font-size:15px">${resaltar(x.t.nombre, busq.q)}</b><span class="small" style="color:var(--ink2);line-height:1.45">${resaltar(x.frag, busq.q)}</span></a>`).join('')
+      : `<p class="small muted">No encontré nada. Probá con otra palabra o sin acentos${!busq.todas && cerradas().length ? ', o marcá "Incluir materias cerradas"' : ''}.</p>`;
   };
   inp.addEventListener('input', pintar);
   pintar();
@@ -1898,6 +2037,7 @@ ROUTES.materias = () => {
     <span class="kicker">Cursando</span>
     ${activas().map(fila).join('') || '<div class="empty">No hay materias activas.</div>'}
     <a class="btn block" href="#/materia">${I.plus} Nueva materia, tema propio o tesis</a>
+    <a class="btn ghost block" href="#/proponer" data-act="prop-nuevo">${I.sparkle} Proponeme temas para aprender</a>
     ${pe.length ? `<span class="kicker" style="margin-top:8px">Pendientes de retomar</span><p class="small muted" style="line-height:1.5;margin:0">Desaprobadas o sin rendir. Entran al plan de Hoy cuando tienen fecha de examen.</p>${pe.map(fila).join('')}` : ''}
     ${ce.length ? `<span class="kicker" style="margin-top:8px">Cerradas</span><p class="small muted" style="line-height:1.5;margin:0">Aprobadas y archivadas. No aparecen en Hoy, Temario ni en los repasos. Tu avance queda guardado.</p>${ce.map(fila).join('')}` : ''}
     <p class="small muted" style="line-height:1.5">El plan de Hoy reparte los temas entre las materias según la fecha de examen y los días que cursás: la del examen más cercano va primero, y el día antes de cursar suma temas de esa materia.</p>`;
@@ -2269,6 +2409,7 @@ document.addEventListener('click', async (ev) => {
     case 'aprobar-form': if (el.dataset.id) sessionStorage.setItem('aprobar', el.dataset.id); else sessionStorage.removeItem('aprobar'); route(); break;
     case 'aprobar-ok': { setEstadoMat(el.dataset.id, 'aprobada', { nota: ($('#ap-nota')?.value || '').trim(), fecha: $('#ap-fecha')?.value || '' }); sessionStorage.removeItem('aprobar'); toast('Materia aprobada'); route(); break; }
     case 'cursa': { const id = el.dataset.id, d = +el.dataset.d; const cu = state.settings.cursada || {}; const ds = new Set(cursada(id)); ds.has(d) ? ds.delete(d) : ds.add(d); cu[id] = { dias: [...ds].sort(), t: Date.now() }; state.settings.cursada = cu; save('settings'); route(); break; }
+    case 'prop-nuevo': case 'prop-op': case 'prop-ver': case 'prop-otros': case 'prop-todos': case 'prop-crear': await propAccion(act, el); break;
     case 'plan-filtro': sessionStorage.setItem('plan-filtro', el.dataset.v); route(); break;
     case 'del-materia': if (confirm('¿Borrar esta materia y su contenido? Tu avance en ella se pierde.')) { const l = ((await kv.get('materias')) || []).filter((x) => x.id !== el.dataset.id); await kv.set('materias', l); state.tomb[el.dataset.id] = Date.now(); save('tomb'); if (state.settings.materia === el.dataset.id) state.settings.materia = ''; save('settings'); await loadContent(); route(); } break;
     case 'gen-tema': { const out = $('#gen-out'); out.textContent = 'Generando...'; try { await generarContenidoTema(el.dataset.id, (sec, prov) => { out.textContent = prov ? `Probando con ${prov}...` : `Límite gratuito: reintento en ${sec} s...`; }); route(); } catch (e) { out.textContent = e.message; } break; }
@@ -2345,6 +2486,7 @@ document.addEventListener('change', async (ev) => {
   const el = ev.target;
   if (el.dataset.act === 'oral-check' && session) { session.checked[el.dataset.k] = el.checked; return; }
   if (el.dataset.act === 'bq-todas') { busq.todas = el.checked; ROUTES.buscar(); return; }
+  if (el.dataset.act === 'prop-sel') { const k = +el.dataset.k; el.checked ? prop.sel.add(k) : prop.sel.delete(k); const y = window.scrollY; ROUTES.proponer(); window.scrollTo(0, y); return; }
   if (el.dataset.act === 'res-marcar') { sessionStorage.setItem('res-marcar', el.checked ? 'si' : 'no'); route(); return; }
   if (el.dataset.act === 'set') { state.settings[el.dataset.k] = el.value.trim(); if (el.dataset.k === 'groqKey') state.settings.groqModel = ''; if (el.dataset.k === 'openrouterKey') state.settings.openrouterModel = ''; save('settings'); toast('Guardado'); return; }
   if (el.id === 'te-file' && el.files[0]) { $('#te-fname').textContent = `${el.files[0].name} · ${(el.files[0].size / 1048576).toFixed(1)} MB`; return; }
