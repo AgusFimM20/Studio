@@ -8,7 +8,7 @@ import * as player from './player.js';
 import * as sync from './sync.js';
 import { DIAGRAMS, renderDiagram } from './diagrams.js';
 
-export const VERSION = '0.7.3';
+export const VERSION = '0.7.4';
 const $ = (sel, el = document) => el.querySelector(sel);
 const view = $('#view');
 
@@ -2118,6 +2118,21 @@ function temasVacios(m) {
 }
 
 let genTodoEstado = '';
+// Si el mismo tema se generó en la app y en la nube a la vez, queda un solo resumen.
+function dedupeIA() {
+  let cambio = false;
+  for (const [id, l] of Object.entries(state.extra || {})) {
+    const prs = l.filter((b) => b.src === 'ia' && b.titulo === 'Primer resumen').sort((a, b) => (a.fecha || 0) - (b.fecha || 0));
+    if (prs.length < 2) continue;
+    const fuera = new Set(prs.slice(1).map((b) => b.id));
+    state.extra[id] = l.filter((b) => !fuera.has(b.id));
+    for (const b of fuera) state.tomb[b] = Date.now();
+    const x = state.extraItems[id];
+    if (x) for (const k of ['tarjetas', 'quiz', 'oral']) x[k] = (x[k] || []).filter((it) => ![...fuera].some((b) => String(it.id).startsWith(`${id}:${b}`)));
+    cambio = true;
+  }
+  if (cambio) { save('extra'); save('extraItems'); save('tomb'); }
+}
 function ctxMateria(m) {
   const auto = m.tipo === 'autodidacta';
   return `${auto ? `Estoy aprendiendo por mi cuenta: "${m.nombre}". ${m.objetivo ? 'Mi objetivo: ' + m.objetivo + '. ' : ''}${m.nivel ? 'Mi nivel: ' + m.nivel + '.' : ''}` : `Materia universitaria: "${m.nombre}".`}
@@ -2127,6 +2142,7 @@ ${m.unidades.map((u) => `${u.num}. ${u.nombre}: ${u.temas.map((x) => x.nombre).j
 const FORMATO_TEMA = `{"md": "resumen en markdown simple: primero la idea central en dos o tres oraciones, después los conceptos clave con definiciones, para qué sirve en la práctica y un ejemplo concreto. Entre 250 y 450 palabras.", "tarjetas": [{"f": "pregunta corta", "b": "respuesta"}], "quiz": [{"q": "pregunta", "ops": ["A","B","C","D"], "ok": 0, "exp": "por qué"}], "oral": [{"q": "pregunta para explicar en voz alta", "guia": ["punto clave"]}]}`;
 function aplicarContenido(id, r) {
   if (!r || !r.md) throw new Error('La respuesta vino vacía.');
+  if ((state.extra[id] || []).some((b) => b.src === 'ia' && b.titulo === 'Primer resumen')) return; // ya llegó, por ejemplo desde el generador en la nube
   const bid = 'g' + Date.now().toString(36) + Math.random().toString(36).slice(2, 4);
   (state.extra[id] = state.extra[id] || []).push({ id: bid, temaId: id, src: 'ia', titulo: 'Primer resumen', md: r.md || '', fecha: Date.now() });
   const x = state.extraItems[id] = state.extraItems[id] || { tarjetas: [], quiz: [], oral: [] };
@@ -2570,17 +2586,17 @@ document.addEventListener('click', async (ev) => {
         const r = await sync.signIn(state.settings.sbEmail, $('#sbp').value);
         if (r.needsConfirm) { out.textContent = 'Te mandamos un email de confirmación. Abrilo y volvé a tocar Entrar.'; break; }
         out.textContent = 'Sesión iniciada. Sincronizando...';
-        await sync.syncNow(); await loadContent(); out.textContent = 'Listo: sincronizado.';
+        await sync.syncNow(); dedupeIA(); await loadContent(); out.textContent = 'Listo: sincronizado.';
       } catch (e) { out.textContent = e.message; }
       break;
     }
     case 'sb-sync-hoy': {
       const out = $('#sync-hoy'); el.disabled = true; el.classList.add('spin'); if (out) out.textContent = 'Sincronizando...';
-      try { await sync.syncNow(); await loadContent(); toast('Listo: sincronizado'); route(); }
+      try { await sync.syncNow(); dedupeIA(); await loadContent(); toast('Listo: sincronizado'); route(); }
       catch (e) { if (out) out.textContent = e.message; el.disabled = false; }
       break;
     }
-    case 'sb-sync': { const out = $('#sb-out'); out.textContent = 'Sincronizando...'; try { await sync.syncNow(); await loadContent(); out.textContent = 'Listo: sincronizado.'; } catch (e) { out.textContent = e.message; } break; }
+    case 'sb-sync': { const out = $('#sb-out'); out.textContent = 'Sincronizando...'; try { await sync.syncNow(); dedupeIA(); await loadContent(); out.textContent = 'Listo: sincronizado.'; } catch (e) { out.textContent = e.message; } break; }
     case 'sp-crear': {
       const m2 = materiaActual();
       const temas = [...document.querySelectorAll('[data-sp]')].filter((c) => c.checked).map((c) => c.dataset.sp);
@@ -2643,6 +2659,7 @@ window.addEventListener('offline', renderTop);
 // ---------- Inicio ----------
 (async function init() {
   await loadState();
+  dedupeIA();
   await loadContent();
   const fechas = state.settings.fechas || {};
   for (const m of MATERIAS) if (fechas[m.id]) m.examen = { ...(m.examen || {}), fecha: fechas[m.id] };
@@ -2659,8 +2676,8 @@ let syncing = false;
 async function autoSync() {
   if (syncing || !navigator.onLine || !state.settings.sbUrl || !state.settings.sbAnon) return;
   syncing = true;
-  try { if (await sync.user()) { await sync.syncNow(); await loadContent(); if (/^(#\/?(hoy|temario)?)?$/.test(location.hash)) route(); } } catch (e) { console.warn('sync', e); }
+  try { if (await sync.user()) { await sync.syncNow(); dedupeIA(); await loadContent(); if (/^(#\/?(hoy|temario|tema\/.*)?)?$/.test(location.hash)) route(); } } catch (e) { console.warn('sync', e); }
   syncing = false;
 }
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') autoSync(); });
+document.addEventListener('visibilitychange', () => { autoSync(); });
 setInterval(autoSync, 10 * 60 * 1000);
