@@ -8,7 +8,7 @@ import * as player from './player.js';
 import * as sync from './sync.js';
 import { DIAGRAMS, renderDiagram } from './diagrams.js';
 
-export const VERSION = '0.7.2';
+export const VERSION = '0.7.3';
 const $ = (sel, el = document) => el.querySelector(sel);
 const view = $('#view');
 
@@ -2118,25 +2118,46 @@ function temasVacios(m) {
 }
 
 let genTodoEstado = '';
-async function generarContenidoTema(id, onWait) {
-  const ref = TEMAS.get(id);
-  const t = ref.tema;
-  const auto = ref.materia.tipo === 'autodidacta';
-  const ctx = ref.materia.unidades.map((u) => `${u.num}. ${u.nombre}: ${u.temas.map((x) => x.nombre).join('; ')}`).join('\n');
-  const r = await G.generate(state.settings, { json: true, temperature: 0.4, onWait, parts: [{ text: `${auto ? `Estoy aprendiendo por mi cuenta: "${ref.materia.nombre}". ${ref.materia.objetivo ? 'Mi objetivo: ' + ref.materia.objetivo + '. ' : ''}${ref.materia.nivel ? 'Mi nivel: ' + ref.materia.nivel + '.' : ''}` : `Materia universitaria: "${ref.materia.nombre}".`}
+function ctxMateria(m) {
+  const auto = m.tipo === 'autodidacta';
+  return `${auto ? `Estoy aprendiendo por mi cuenta: "${m.nombre}". ${m.objetivo ? 'Mi objetivo: ' + m.objetivo + '. ' : ''}${m.nivel ? 'Mi nivel: ' + m.nivel + '.' : ''}` : `Materia universitaria: "${m.nombre}".`}
 Temario completo, para contexto:
-${ctx}
-
-Prepará el tema "${t.nombre}" (unidad ${ref.unidad.num}: ${ref.unidad.nombre}).
-Devolvé SOLO JSON: {"md": "resumen en markdown simple: primero la idea central en dos o tres oraciones, después los conceptos clave con definiciones, para qué sirve en la práctica y un ejemplo concreto. Entre 250 y 450 palabras.", "tarjetas": [{"f": "pregunta corta", "b": "respuesta"}], "quiz": [{"q": "pregunta", "ops": ["A","B","C","D"], "ok": 0, "exp": "por qué"}], "oral": [{"q": "pregunta para explicar en voz alta", "guia": ["punto clave"]}]}
-Entre 3 y 5 tarjetas, 2 o 3 de quiz y 1 o 2 de oral. Español rioplatense, sin relleno. Si no estás seguro de un dato, no lo pongas.` }] });
-  const bid = 'g' + Date.now().toString(36);
+${m.unidades.map((u) => `${u.num}. ${u.nombre}: ${u.temas.map((x) => x.nombre).join('; ')}`).join('\n')}`;
+}
+const FORMATO_TEMA = `{"md": "resumen en markdown simple: primero la idea central en dos o tres oraciones, después los conceptos clave con definiciones, para qué sirve en la práctica y un ejemplo concreto. Entre 250 y 450 palabras.", "tarjetas": [{"f": "pregunta corta", "b": "respuesta"}], "quiz": [{"q": "pregunta", "ops": ["A","B","C","D"], "ok": 0, "exp": "por qué"}], "oral": [{"q": "pregunta para explicar en voz alta", "guia": ["punto clave"]}]}`;
+function aplicarContenido(id, r) {
+  if (!r || !r.md) throw new Error('La respuesta vino vacía.');
+  const bid = 'g' + Date.now().toString(36) + Math.random().toString(36).slice(2, 4);
   (state.extra[id] = state.extra[id] || []).push({ id: bid, temaId: id, src: 'ia', titulo: 'Primer resumen', md: r.md || '', fecha: Date.now() });
   const x = state.extraItems[id] = state.extraItems[id] || { tarjetas: [], quiz: [], oral: [] };
   (r.tarjetas || []).forEach((c, i) => x.tarjetas.push({ f: c.f, b: c.b, id: `${id}:${bid}t${i}` }));
   (r.quiz || []).forEach((c, i) => { if (Array.isArray(c.ops) && c.ops.length >= 2) x.quiz.push({ q: c.q, ops: c.ops, ok: +c.ok || 0, exp: c.exp || '', id: `${id}:${bid}q${i}` }); });
   (r.oral || []).forEach((c, i) => x.oral.push({ q: c.q, guia: c.guia || [], id: `${id}:${bid}o${i}` }));
   save('extra'); save('extraItems');
+}
+async function generarContenidoTema(id, onWait) {
+  const ref = TEMAS.get(id);
+  const r = await G.generate(state.settings, { json: true, temperature: 0.4, onWait, parts: [{ text: `${ctxMateria(ref.materia)}
+
+Prepará el tema "${ref.tema.nombre}" (unidad ${ref.unidad.num}: ${ref.unidad.nombre}).
+Devolvé SOLO JSON: ${FORMATO_TEMA}
+Entre 3 y 5 tarjetas, 2 o 3 de quiz y 1 o 2 de oral. Español rioplatense, sin relleno. Si no estás seguro de un dato, no lo pongas.` }] });
+  aplicarContenido(id, r);
+}
+// Varios temas en un solo pedido: mucho más rápido con el límite gratuito.
+async function generarVarios(ts, onWait) {
+  const m = TEMAS.get(ts[0].id).materia;
+  const r = await G.generate(state.settings, { json: true, temperature: 0.4, onWait, parts: [{ text: `${ctxMateria(m)}
+
+Prepará estos ${ts.length} temas, cada uno por separado:
+${ts.map((t, k) => `${k + 1}. id "${t.id}": "${t.nombre}" (unidad ${TEMAS.get(t.id).unidad.num}: ${TEMAS.get(t.id).unidad.nombre})`).join('\n')}
+Devolvé SOLO JSON: {"temas": [{"id": "el id del tema", ...el resto con este formato: ${FORMATO_TEMA}}]}
+Uno por tema, en el mismo orden. Para cada tema: entre 3 y 5 tarjetas, 2 o 3 de quiz y 1 o 2 de oral. No repitas entre temas lo que ya explicaste en otro. Español rioplatense, sin relleno. Si no estás seguro de un dato, no lo pongas.` }] });
+  const lista = Array.isArray(r) ? r : r.temas || [];
+  let ok = 0;
+  ts.forEach((t, k) => { const x = lista.find((y) => y && y.id === t.id) || lista[k]; if (x && x.md) { aplicarContenido(t.id, x); ok++; } });
+  if (!ok) throw new Error('La respuesta no trajo los temas.');
+  return ok;
 }
 
 const generando = new Set(); // temas que se están generando ahora
@@ -2151,22 +2172,33 @@ async function generarTodo(m = materiaActual()) {
   if (!m || genActivo[m.id]) return;
   if (!hayIA()) { genTodoEstado = 'Para generar el contenido hace falta la clave de Gemini (Más, Ajustes).'; refrescarGen(); return; }
   genActivo[m.id] = true;
+  let wl = null; try { wl = await navigator.wakeLock?.request('screen'); } catch {}
   const ag = state.settings.autogen || {}; ag[m.id] = true; state.settings.autogen = ag; save('settings');
   const total = temasDe(m).length;
   try {
     for (;;) {
       const lista = temasVacios(m).filter((t) => !generando.has(t.id));
       if (!lista.length) break;
-      const t = lista[0];
-      genTodoEstado = `Generando contenido de ${esc(m.nombre)}: ${total - temasVacios(m).length + 1} de ${total}, ${t.nombre}...`; refrescarGen();
-      try { await generarUno(t.id, (sec, prov) => { genTodoEstado = prov ? `Probando con ${prov}...` : `Límite gratuito de la IA: sigo en ${sec} s...`; refrescarGen(); }); }
-      catch (e) { genTodoEstado = 'Se cortó la generación: ' + e.message + ' Tocá Generar para seguir.'; refrescarGen(); return; }
-      if (location.hash.startsWith('#/temario') || location.hash === `#/tema/${t.id}`) route();
+      const u0 = TEMAS.get(lista[0].id).unidad;
+      const lote = lista.filter((t) => TEMAS.get(t.id).unidad === u0).slice(0, 4);
+      const t = lote[0];
+      const hechos = total - temasVacios(m).length;
+      genTodoEstado = `Generando contenido de ${m.nombre}: ${hechos} de ${total} listos. Ahora: ${lote.map((x) => x.nombre).join(', ')}.`; refrescarGen();
+      const onWait = (sec, prov) => { genTodoEstado = prov ? `Probando con ${prov}...` : `Límite gratuito de la IA: sigo en ${sec} s...`; refrescarGen(); };
+      lote.forEach((x) => generando.add(x.id));
+      try { await generarVarios(lote, onWait); }
+      catch (e) {
+        // si el lote falla, se intenta de a un tema
+        lote.forEach((x) => generando.delete(x.id));
+        try { await generarUno(t.id, onWait); }
+        catch (e2) { genTodoEstado = 'Se cortó la generación: ' + e2.message + ' Tocá Generar para seguir.'; refrescarGen(); return; }
+      } finally { lote.forEach((x) => generando.delete(x.id)); }
+      if (location.hash.startsWith('#/temario') || lote.some((x) => location.hash === `#/tema/${x.id}`)) route();
     }
     delete ag[m.id]; state.settings.autogen = ag; save('settings');
     genTodoEstado = ''; toast('Contenido generado: ' + m.nombre); refrescarGen();
     if (/^(#\/?(hoy|temario)?)?$/.test(location.hash)) route();
-  } finally { genActivo[m.id] = false; }
+  } finally { genActivo[m.id] = false; try { await wl?.release(); } catch {} }
 }
 function refrescarGen() { document.querySelectorAll('.gen-estado').forEach((o) => { o.textContent = genTodoEstado; }); }
 
