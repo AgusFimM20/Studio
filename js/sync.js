@@ -14,7 +14,8 @@ create policy "leer lo propio" on public.studio_data for select using (auth.uid(
 create policy "crear lo propio" on public.studio_data for insert with check (auth.uid() = user_id);
 create policy "editar lo propio" on public.studio_data for update using (auth.uid() = user_id);
 grant usage on schema public to authenticated;
-grant select, insert, update on public.studio_data to authenticated;`;
+grant select, insert, update on public.studio_data to authenticated;
+grant select, update on public.studio_data to service_role;`;
 
 let sb = null;
 let sbKey = '';
