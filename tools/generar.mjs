@@ -70,14 +70,18 @@ async function gemini(path, body) {
     throw new Error(`Gemini ${r.status}: ${msg}`);
   }
 }
-async function elegirModelo() {
+// Modelos flash disponibles, del más nuevo al más viejo. Cada modelo tiene su propio cupo diario gratis.
+async function listarModelos() {
+  let n = [];
   try {
     const d = await gemini('/v1beta/models?pageSize=200');
-    const n = (d.models || []).filter((m) => (m.supportedGenerationMethods || []).includes('generateContent')).map((m) => m.name.replace('models/', ''))
-      .filter((x) => /^gemini-[\d.]+-flash$/.test(x));
-    n.sort((a, b) => parseFloat(b.split('-')[1]) - parseFloat(a.split('-')[1]));
-    return n[0] || 'gemini-2.5-flash';
-  } catch (e) { return 'gemini-2.5-flash'; }
+    n = (d.models || []).filter((m) => (m.supportedGenerationMethods || []).includes('generateContent')).map((m) => m.name.replace('models/', ''))
+      .filter((x) => /^gemini-[\d.]+-flash(-lite)?$/.test(x));
+  } catch (e) {}
+  const ver = (x) => parseFloat(x.split('-')[1]);
+  n.sort((a, b) => (a.includes('lite') ? 1 : 0) - (b.includes('lite') ? 1 : 0) || ver(b) - ver(a));
+  for (const f of ['gemini-2.5-flash', 'gemini-2.5-flash-lite']) if (!n.includes(f)) n.push(f);
+  return n;
 }
 function parseJSON(t) {
   t = String(t).trim().replace(/^```(?:json)?\s*/i, '').replace(/```$/, '');
@@ -150,8 +154,8 @@ async function guardar(userId, resultados) {
 let pedidos = 0;
 try {
   const filas = await sbGet('select=user_id,data');
-  const modelo = await elegirModelo();
-  log(`Modelo: ${modelo}. Cuentas: ${filas.length}.`);
+  const modelos = await listarModelos();
+  log(`Modelos: ${modelos.join(', ')}. Cuentas: ${filas.length}.`);
   for (const f of filas) {
     const cola = pendientes(f.data || {});
     log(`Cuenta ${f.user_id.slice(0, 8)}: ${cola.reduce((a, x) => a + x.lote.length, 0)} temas sin contenido.`);
@@ -159,7 +163,12 @@ try {
       if (pedidos >= MAX_PEDIDOS) break;
       pedidos++;
       try {
-        const res = await generarLote(modelo, m, lote);
+        let res;
+        for (;;) {
+          if (!modelos.length) throw new Cuota('Se terminó el cupo diario gratis de Gemini en todos los modelos.');
+          try { res = await generarLote(modelos[0], m, lote); break; }
+          catch (e) { if (!(e instanceof Cuota)) throw e; log(`${modelos[0]}: sin cupo diario, paso al siguiente modelo.`); modelos.shift(); }
+        }
         const n = await guardar(f.user_id, res);
         log(`${m.nombre}: ${n} de ${lote.length} temas guardados (${lote.map((x) => x.t.nombre).join(', ')}).`);
       } catch (e) {
