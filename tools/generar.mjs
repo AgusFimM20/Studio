@@ -22,6 +22,11 @@ const POR_PEDIDO = 4; // temas por pedido
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const log = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a);
 
+// Nunca se imprime nada de los secretos: los registros de un repositorio público se ven.
+const rawSB = String(process.env.SUPABASE_URL || '');
+if (/sb_secret_|sb_publishable_|^\s*eyJ/.test(rawSB)) { console.error('El secreto SUPABASE_URL tiene una clave en vez de la dirección del proyecto. Tiene que ser del estilo https://codigo.supabase.co'); process.exit(1); }
+if (SB && !/^https:\/\/[a-z0-9-]+\.supabase\.co$/i.test(SB)) { console.error('El secreto SUPABASE_URL no tiene el formato https://codigo.supabase.co'); process.exit(1); }
+if (SK && !/^(sb_secret_|eyJ)/.test(SK)) { console.error('El secreto SUPABASE_SERVICE_KEY no parece la clave secreta de Supabase (empieza con sb_secret_ o eyJ).'); process.exit(1); }
 if (!GK || !SB || !SK) {
   log('Faltan secretos (GEMINI_API_KEY, SUPABASE_URL o SUPABASE_SERVICE_KEY). No hago nada.');
   process.exit(0);
@@ -169,6 +174,6 @@ try {
   if (e instanceof Cuota) { log(e.message, 'Sigo en la próxima ejecución.'); process.exit(0); }
   const causa = e.cause ? ` (${e.cause.code || e.cause.message})` : '';
   console.error(e.message + causa);
-  if (/fetch failed/.test(e.message)) console.error(`No pude conectar. Revisá el secreto SUPABASE_URL: termina en ".${SB.split('.').slice(-2).join('.')}" y tiene ${SB.length} caracteres. Tiene que ser del estilo https://codigo.supabase.co`);
+  if (/fetch failed/.test(e.message)) console.error('No pude conectar con Supabase. Revisá el secreto SUPABASE_URL.');
   process.exit(1);
 }
