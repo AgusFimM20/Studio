@@ -4,7 +4,16 @@
 // Necesita tres secretos del repositorio: GEMINI_API_KEY, SUPABASE_URL y SUPABASE_SERVICE_KEY.
 
 const GK = (process.env.GEMINI_API_KEY || '').trim();
-const SB = (process.env.SUPABASE_URL || '').trim().replace(/\/+$/, '');
+// Acepta la URL del proyecto, la del panel o solo el código del proyecto.
+function normalizarSB(x) {
+  x = String(x || '').trim().replace(/^["'<\s]+|["'>\s]+$/g, '');
+  const panel = x.match(/supabase\.com\/dashboard\/project\/([a-z0-9]+)/i);
+  if (panel) return `https://${panel[1]}.supabase.co`;
+  if (/^[a-z0-9]{15,30}$/i.test(x)) return `https://${x}.supabase.co`;
+  if (!/^https?:\/\//i.test(x)) x = 'https://' + x;
+  try { const u = new URL(x); return `${u.protocol}//${u.host}`; } catch (e) { return x; }
+}
+const SB = normalizarSB(process.env.SUPABASE_URL);
 const SK = (process.env.SUPABASE_SERVICE_KEY || '').trim();
 const GB = process.env.GEMINI_BASE || 'https://generativelanguage.googleapis.com';
 const MAX_PEDIDOS = +process.env.MAX_PEDIDOS || 8; // pedidos a Gemini por ejecución
@@ -158,6 +167,8 @@ try {
   log(`Listo. Pedidos a Gemini: ${pedidos}.`);
 } catch (e) {
   if (e instanceof Cuota) { log(e.message, 'Sigo en la próxima ejecución.'); process.exit(0); }
-  console.error(e.message);
+  const causa = e.cause ? ` (${e.cause.code || e.cause.message})` : '';
+  console.error(e.message + causa);
+  if (/fetch failed/.test(e.message)) console.error(`No pude conectar. Revisá el secreto SUPABASE_URL: termina en ".${SB.split('.').slice(-2).join('.')}" y tiene ${SB.length} caracteres. Tiene que ser del estilo https://codigo.supabase.co`);
   process.exit(1);
 }
