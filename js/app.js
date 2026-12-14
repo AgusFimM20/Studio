@@ -8,7 +8,7 @@ import * as player from './player.js';
 import * as sync from './sync.js';
 import { DIAGRAMS, renderDiagram } from './diagrams.js';
 
-export const VERSION = '0.7.1';
+export const VERSION = '0.7.2';
 const $ = (sel, el = document) => el.querySelector(sel);
 const view = $('#view');
 
@@ -275,6 +275,16 @@ async function route() {
 // ---------- Vistas ----------
 const ROUTES = {};
 
+// Al abrir un tema vacío con IA disponible, se genera solo.
+function autoGenerarTema(id) {
+  const ref = TEMAS.get(id);
+  if (!ref || !hayIA() || generando.has(id) || bloquesTema(ref.tema).length || (state.extra[id] || []).length) return;
+  generarUno(id, (sec, prov) => { const o = $('#gen-out'); if (o) o.textContent = prov ? `Probando con ${prov}...` : `Límite gratuito de la IA: sigo en ${sec} s...`; })
+    .then(() => { if (location.hash === `#/tema/${id}`) route(); })
+    .catch((e) => { const o = $('#gen-out'); if (o) o.textContent = 'No se pudo generar: ' + e.message; });
+  setTimeout(() => { const o = $('#gen-out'); if (o && !o.textContent) o.textContent = 'Generando el contenido de este tema...'; }, 0);
+}
+
 ROUTES.hoy = () => {
   const m = materiaActual();
   top = { kicker: fechaLarga(), title: 'Hoy' };
@@ -292,6 +302,7 @@ ROUTES.hoy = () => {
   view.innerHTML = `
     ${state.settings.sbUrl || state.settings.geminiKey ? `<div class="card col" style="padding:10px 12px 12px 14px;gap:10px">${state.settings.sbUrl ? `<div class="row" style="gap:10px"><span class="small muted grow" id="sync-hoy">Sincronizado ${hace}</span><button class="btn sm" data-act="sb-sync-hoy">${I.refresh} Sincronizar ahora</button></div>` : ''}${barraIA()}</div>` : ''}
     ${selectorMaterias()}
+    ${temasVacios(m).length ? `<section class="card col" style="gap:8px"><b>${temasVacios(m).length} de ${c.total} temas todavía sin contenido</b><span class="small gen-estado" style="color:var(--accent);line-height:1.45">${esc(genTodoEstado || (hayIA() ? 'Tocá Generar y se arma el resumen, las tarjetas y el quiz de cada tema. También se genera solo cuando abrís un tema.' : 'Para generar el contenido hace falta la clave de Gemini (Más, Ajustes).'))}</span>${genActivo[m.id] || !hayIA() ? '' : `<div class="btnrow"><button class="btn sm" data-act="gen-todo">${I.sparkle} Generar</button></div>`}</section>` : ''}
     ${testsPendientes().slice(0, 2).map((x) => `<div class="card row" style="padding:12px 14px"><span class="col grow" style="gap:2px"><b style="font-size:14px">${esc(nombreTest(x))} sin terminar</b><span class="small muted">Vas por la pregunta ${x.i + 1} de ${x.list.length} · ${x.ok} bien</span></span><a class="btn sm" href="${x.key}">Seguir</a><button class="btn ghost sm" data-act="descartar-test" data-key="${esc(x.key)}" aria-label="Descartar" style="width:40px;padding:0">${I.close}</button></div>`).join('')}
     <section class="card dark col" style="gap:12px">
       <div class="row" style="justify-content:space-between">
@@ -587,7 +598,8 @@ async function propAccion(act, el) {
       for (const [k, x] of elegidos.entries()) { prop.cargando = `Armando el temario ${k + 1} de ${elegidos.length}: ${x.tema}...`; ROUTES.proponer(); const m = await crearAutodidacta(x.tema, prop.propio ? [prop.propio.texto, resumenAclaracion()].filter(Boolean).join('. ') : '', 'Desde cero', h); hechos.push(m); }
     } catch (e) { prop.error = `${hechos.length ? `Se armaron ${hechos.length}. ` : ''}${e.message}`; }
     prop.cargando = false;
-    if (hechos.length) { state.settings.materia = hechos[0].id; save('settings'); prop = null; toast(hechos.length === 1 ? 'Materia creada' : `${hechos.length} materias creadas`); location.hash = '#/temario'; }
+    if (hechos.length) { state.settings.materia = hechos[0].id; save('settings'); prop = null;
+      (async () => { for (const h of hechos) await generarTodo(MATERIAS.find((x) => x.id === h.id)); })(); toast(hechos.length === 1 ? 'Materia creada' : `${hechos.length} materias creadas`); location.hash = '#/temario'; }
     else route();
   }
 }
@@ -603,7 +615,7 @@ ROUTES.temario = () => {
   const F = [['todos', 'Todos'], ['repasar', `A repasar · ${c.repasar}`], ['pendiente', `Pendientes · ${c.pendiente}`], ['visto', `Vistos · ${c.visto}`], ['aprendido', `Aprendidos · ${c.aprendido}`], ['falta', 'Faltaban en apuntes']];
   view.innerHTML = `
     ${selectorMaterias()}
-    ${temasVacios(m).length ? `<section class="card col" style="gap:8px"><b>${temasVacios(m).length} temas todavía sin contenido</b><span class="small muted" style="line-height:1.5">Podés cargar tu material, o pedirle a la IA un primer resumen con preguntas para cada tema.</span><div class="btnrow"><a class="btn ghost sm" href="#/cargar">Cargar material</a>${state.settings.geminiKey || state.settings.groqKey || state.settings.openrouterKey ? `<button class="btn sm" data-act="gen-todo">${I.sparkle} Generar con IA</button>` : ''}</div><span class="small" id="gen-todo-out" style="color:var(--accent)">${esc(genTodoEstado || '')}</span></section>` : ''}
+    ${temasVacios(m).length ? `<section class="card col" style="gap:8px"><b>${temasVacios(m).length} temas todavía sin contenido</b><span class="small muted" style="line-height:1.5">Podés cargar tu material, o pedirle a la IA un primer resumen con preguntas para cada tema.</span><div class="btnrow"><a class="btn ghost sm" href="#/cargar">Cargar material</a>${state.settings.geminiKey || state.settings.groqKey || state.settings.openrouterKey ? `<button class="btn sm" data-act="gen-todo">${I.sparkle} Generar con IA</button>` : ''}</div><span class="small gen-estado" style="color:var(--accent)">${esc(genTodoEstado || '')}</span></section>` : ''}
     <section class="card col" style="gap:10px">
       <b>Recorrido completo</b>
       <span class="small muted" style="line-height:1.5">Leés cada unidad tema por tema con la flecha. Al terminar cada unidad, test${parciales(m).length ? '; al cerrar cada parcial, test del parcial' : ''}; al final, test de todo el programa.</span>
@@ -634,6 +646,7 @@ ROUTES.tema = (id) => {
   if (!ref) { view.innerHTML = `<div class="empty">No encontré ese tema.</div>`; return; }
   const { tema: t, unidad: u } = ref;
   if (ref.materia.id !== state.settings.materia && visibles().includes(ref.materia)) { state.settings.materia = ref.materia.id; save('settings'); }
+  setTimeout(() => autoGenerarTema(t.id), 0);
   const us = ref.materia.unidades;
   const ui = us.indexOf(u), ti = u.temas.indexOf(t);
   const prevT = ti > 0 ? u.temas[ti - 1] : ui > 0 ? us[ui - 1].temas[us[ui - 1].temas.length - 1] : null;
@@ -659,7 +672,7 @@ ROUTES.tema = (id) => {
     ${state.audios[id] ? `<div class="row small muted" style="gap:8px">${I.head.replace('width="22" height="22"', 'width="16" height="16"')}<span class="grow">Audio con voz natural descargado · ${Math.max(1, Math.round((state.audios[id].dur || 0) / 60))} min</span><button class="btn ghost sm" style="height:32px;font-size:12px" data-act="share-audio" data-id="${id}">Guardar en Archivos</button></div>` : ''}
     ${panelPregunta(id)}
     ${aRepasar(id) ? `<div class="chip warn" style="align-self:flex-start;height:auto;padding:8px 12px;white-space:normal">Lo tenías aprendido, pero tus últimas respuestas bajaron. Conviene repasarlo.</div>` : ''}
-    ${!bloquesTema(t).length && !extra.length ? `<section class="card col" style="gap:8px"><b>Este tema todavía no tiene contenido</b><span class="small muted" style="line-height:1.5">Cargá tu material o pedile a la IA un primer resumen con tarjetas, quiz y preguntas de oral. Lo que genere queda marcado como "Agregado por IA".</span><div class="btnrow"><a class="btn ghost sm" href="#/cargar">Cargar material</a><button class="btn sm" data-act="gen-tema" data-id="${id}">${I.sparkle} Generar con IA</button></div><div id="gen-out" class="small" style="color:var(--accent)"></div></section>` : ''}
+    ${!bloquesTema(t).length && !extra.length ? `<section class="card col" style="gap:8px"><b>Este tema todavía no tiene contenido</b><span class="small muted" style="line-height:1.5">Cargá tu material o pedile a la IA un primer resumen con tarjetas, quiz y preguntas de oral. Lo que genere queda marcado como "Agregado por IA".</span><div class="btnrow"><a class="btn ghost sm" href="#/cargar">Cargar material</a><button class="btn sm" data-act="gen-tema" data-id="${id}">${I.sparkle} Generar con IA</button></div><div id="gen-out" class="small" style="color:var(--accent)">${generando.has(id) ? 'Generando el contenido de este tema...' : hayIA() ? '' : 'Para generarlo hace falta la clave de Gemini (Más, Ajustes).'}</div></section>` : ''}
     <article class="col" style="gap:14px">
       ${bloquesTema(t).map(bloque).join('')}
       ${extra.map(bloqueExtra).join('')}
@@ -2126,19 +2139,36 @@ Entre 3 y 5 tarjetas, 2 o 3 de quiz y 1 o 2 de oral. Español rioplatense, sin r
   save('extra'); save('extraItems');
 }
 
-async function generarTodo() {
-  const m = materiaActual();
-  const lista = temasVacios(m);
-  const set = (t) => { genTodoEstado = t; const o = $('#gen-todo-out'); if (o) o.textContent = t; };
-  for (let i = 0; i < lista.length; i++) {
-    set(`Generando ${i + 1} de ${lista.length}: ${lista[i].nombre}...`);
-    try { await generarContenidoTema(lista[i].id, (sec, prov) => set(prov ? `Probando con ${prov}...` : `Límite gratuito: reintento en ${sec} s...`)); }
-    catch (e) { set('Se cortó: ' + e.message + '. Podés volver a tocar Generar para seguir.'); return; }
-  }
-  genTodoEstado = '';
-  toast('Contenido generado');
-  if (location.hash.startsWith('#/temario')) route();
+const generando = new Set(); // temas que se están generando ahora
+const genActivo = {}; // materias con generación en segundo plano corriendo
+async function generarUno(id, onWait) {
+  if (generando.has(id)) return false;
+  generando.add(id);
+  try { await generarContenidoTema(id, onWait); return true; } finally { generando.delete(id); }
 }
+// Genera en segundo plano el contenido de todos los temas vacíos de una materia, en orden del temario.
+async function generarTodo(m = materiaActual()) {
+  if (!m || genActivo[m.id]) return;
+  if (!hayIA()) { genTodoEstado = 'Para generar el contenido hace falta la clave de Gemini (Más, Ajustes).'; refrescarGen(); return; }
+  genActivo[m.id] = true;
+  const ag = state.settings.autogen || {}; ag[m.id] = true; state.settings.autogen = ag; save('settings');
+  const total = temasDe(m).length;
+  try {
+    for (;;) {
+      const lista = temasVacios(m).filter((t) => !generando.has(t.id));
+      if (!lista.length) break;
+      const t = lista[0];
+      genTodoEstado = `Generando contenido de ${esc(m.nombre)}: ${total - temasVacios(m).length + 1} de ${total}, ${t.nombre}...`; refrescarGen();
+      try { await generarUno(t.id, (sec, prov) => { genTodoEstado = prov ? `Probando con ${prov}...` : `Límite gratuito de la IA: sigo en ${sec} s...`; refrescarGen(); }); }
+      catch (e) { genTodoEstado = 'Se cortó la generación: ' + e.message + ' Tocá Generar para seguir.'; refrescarGen(); return; }
+      if (location.hash.startsWith('#/temario') || location.hash === `#/tema/${t.id}`) route();
+    }
+    delete ag[m.id]; state.settings.autogen = ag; save('settings');
+    genTodoEstado = ''; toast('Contenido generado: ' + m.nombre); refrescarGen();
+    if (/^(#\/?(hoy|temario)?)?$/.test(location.hash)) route();
+  } finally { genActivo[m.id] = false; }
+}
+function refrescarGen() { document.querySelectorAll('.gen-estado').forEach((o) => { o.textContent = genTodoEstado; }); }
 
 const PROMPT_AUTO = (tema, objetivo, nivel, horas) => `Quiero aprender por mi cuenta: "${tema}".
 ${objetivo ? `Para qué: ${objetivo}.` : ''} Nivel actual: ${nivel}. Tiempo disponible: ${horas || 'unas 4'} horas por semana.
@@ -2469,7 +2499,7 @@ document.addEventListener('click', async (ev) => {
     case 'prop-propio': case 'prop-aop': case 'prop-reaclarar': case 'prop-directo': case 'prop-nuevo': case 'prop-op': case 'prop-ver': case 'prop-otros': case 'prop-todos': case 'prop-crear': await propAccion(act, el); break;
     case 'plan-filtro': sessionStorage.setItem('plan-filtro', el.dataset.v); route(); break;
     case 'del-materia': if (confirm('¿Borrar esta materia y su contenido? Tu avance en ella se pierde.')) { const l = ((await kv.get('materias')) || []).filter((x) => x.id !== el.dataset.id); await kv.set('materias', l); state.tomb[el.dataset.id] = Date.now(); save('tomb'); if (state.settings.materia === el.dataset.id) state.settings.materia = ''; save('settings'); await loadContent(); route(); } break;
-    case 'gen-tema': { const out = $('#gen-out'); out.textContent = 'Generando...'; try { await generarContenidoTema(el.dataset.id, (sec, prov) => { out.textContent = prov ? `Probando con ${prov}...` : `Límite gratuito: reintento en ${sec} s...`; }); route(); } catch (e) { out.textContent = e.message; } break; }
+    case 'gen-tema': { const out = $('#gen-out'); out.textContent = 'Generando...'; try { await generarUno(el.dataset.id, (sec, prov) => { out.textContent = prov ? `Probando con ${prov}...` : `Límite gratuito: reintento en ${sec} s...`; }); route(); } catch (e) { out.textContent = e.message; } break; }
     case 'gen-todo': generarTodo(); break;
     case 'au-copy': copiar(PROMPT_AUTO($('#au-t').value.trim(), $('#au-o').value.trim(), $('#au-n').value, $('#au-h').value)); break;
     case 'au-ia': case 'au-manual': {
@@ -2485,8 +2515,10 @@ document.addEventListener('click', async (ev) => {
           unidades: (r.unidades || []).map((u, i) => ({ id: `${id}-u${i + 1}`, num: romanos[i] || String(i + 1), nombre: u.nombre, temas: (u.temas || []).map((x, j) => ({ id: `${id}-u${i + 1}-t${j + 1}`, nombre: typeof x === 'string' ? x : x.nombre, bloques: [], tarjetas: [], quiz: [], oral: [] })) })) };
         if (!mat.unidades.length) throw new Error('La respuesta no trajo unidades.');
         await guardarMateria(mat);
-        toast('Temario armado. Generá el contenido desde el Temario.');
+        state.settings.materia = mat.id; save('settings');
+        toast('Temario armado. Ya empiezo a generar el contenido.');
         location.hash = '#/temario';
+        if (act !== 'au-manual' || hayIA()) generarTodo(MATERIAS.find((x) => x.id === mat.id));
       } catch (e) { out.innerHTML = `<div class="card small" style="color:#9A1B1B">${esc(e.message)}</div>`; }
       break;
     }
@@ -2588,6 +2620,7 @@ window.addEventListener('offline', renderTop);
   await route();
   registerSW();
   autoSync();
+  for (const id of Object.keys(state.settings.autogen || {})) { const m = MATERIAS.find((x) => x.id === id); if (m && temasVacios(m).length) generarTodo(m); }
 })();
 
 let syncing = false;
