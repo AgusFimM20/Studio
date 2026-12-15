@@ -8,7 +8,7 @@ import * as player from './player.js';
 import * as sync from './sync.js';
 import { DIAGRAMS, renderDiagram } from './diagrams.js';
 
-export const VERSION = '0.8.0';
+export const VERSION = '0.8.1';
 const $ = (sel, el = document) => el.querySelector(sel);
 const view = $('#view');
 
@@ -2110,6 +2110,7 @@ ROUTES.materias = () => {
     ${activas().map(fila).join('') || '<div class="empty">No hay materias activas.</div>'}
     <a class="btn block" href="#/materia">${I.plus} Nueva materia, tema propio o tesis</a>
     <a class="btn ghost block" href="#/proponer" data-act="prop-nuevo">${I.sparkle} Proponeme temas para aprender</a>
+    <div class="row" style="gap:8px"><input id="imp-link" type="text" placeholder="Pegá un enlace de materia" autocomplete="off" style="flex:1;min-width:0"><button class="btn sm" data-act="imp-link">Cargar</button></div>
     <label class="btn ghost block" style="cursor:pointer">${I.upload} Importar materia desde un archivo<input type="file" id="imp-mat" hidden accept=".json,application/json"></label>
     ${pe.length ? `<span class="kicker" style="margin-top:8px">Pendientes de retomar</span><p class="small muted" style="line-height:1.5;margin:0">Desaprobadas o sin rendir. Entran al plan de Hoy cuando tienen fecha de examen.</p>${pe.map(fila).join('')}` : ''}
     ${ce.length ? `<span class="kicker" style="margin-top:8px">Cerradas</span><p class="small muted" style="line-height:1.5;margin:0">Aprobadas y archivadas. No aparecen en Hoy, Temario ni en los repasos. Tu avance queda guardado.</p>${ce.map(fila).join('')}` : ''}
@@ -2732,6 +2733,7 @@ document.addEventListener('click', async (ev) => {
     case 'parte-yo': try { await armarMiParte(el.dataset.p); } catch (e) { toast(e.message); } break;
     case 'memo-nivel': sessionStorage.setItem('memo-nivel', el.dataset.v); { const y = window.scrollY; route(); window.scrollTo(0, y); } break;
     case 'memo-w': el.textContent = el.dataset.w; el.classList.remove('tapada'); el.classList.add('vista'); break;
+    case 'imp-link': { const mm = ($('#imp-link')?.value || '').match(/importar\/([\w-]+)\/([\w-]+)/); if (!mm) { toast('Pegá el enlace completo.'); break; } location.hash = `#/importar/${mm[1]}/${mm[2]}`; break; }
     case 'plan-filtro': sessionStorage.setItem('plan-filtro', el.dataset.v); route(); break;
     case 'del-materia': if (confirm('¿Borrar esta materia y su contenido? Tu avance en ella se pierde.')) { const l = ((await kv.get('materias')) || []).filter((x) => x.id !== el.dataset.id); await kv.set('materias', l); state.tomb[el.dataset.id] = Date.now(); save('tomb'); if (state.settings.materia === el.dataset.id) state.settings.materia = ''; save('settings'); await loadContent(); route(); } break;
     case 'gen-tema': { const out = $('#gen-out'); out.textContent = 'Generando...'; try { await generarUno(el.dataset.id, (sec, prov) => { out.textContent = prov ? `Probando con ${prov}...` : `Límite gratuito: reintento en ${sec} s...`; }); route(); } catch (e) { out.textContent = e.message; } break; }
