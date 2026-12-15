@@ -8,7 +8,7 @@ import * as player from './player.js';
 import * as sync from './sync.js';
 import { DIAGRAMS, renderDiagram } from './diagrams.js';
 
-export const VERSION = '0.7.6';
+export const VERSION = '0.7.7';
 const $ = (sel, el = document) => el.querySelector(sel);
 const view = $('#view');
 
@@ -811,7 +811,7 @@ function nombreTest(x) {
   const m = materiaActual();
   if (x.modo === 'unidad') return `Test de la Unidad ${m.unidades.find((u) => u.id === x.id)?.num || ''}`;
   if (x.modo === 'parcial') return `Test del ${(parciales(m)[+x.id]?.nombre || 'parcial').toLowerCase()}`;
-  if (x.modo === 'total') return 'Test final (I a V)';
+  if (x.modo === 'total') { const mm = materiaActual(); return mm ? `Test final (${mm.unidades[0].num} a ${mm.unidades[mm.unidades.length - 1].num})` : 'Test final'; }
   return `Quiz: ${TEMAS.get(x.id)?.tema.nombre || ''}`;
 }
 
@@ -850,7 +850,7 @@ ROUTES.quiz = (modo, id) => {
   }
   const s = session;
   const uq = modo === 'unidad' ? m.unidades.find((u) => u.id === id) : null;
-  top = { kicker: 'Quiz', title: modo === 'rapido' ? 'Quiz rápido' : modo === 'unidad' ? `Test de la Unidad ${uq?.num || ''}` : modo === 'parcial' ? `Test: ${parciales(m)[+id]?.nombre || 'parcial'}` : modo === 'total' ? 'Test final: Unidades I a V' : 'Quiz del tema', back: s.back };
+  top = { kicker: 'Quiz', title: modo === 'rapido' ? 'Quiz rápido' : modo === 'unidad' ? `Test de la Unidad ${uq?.num || ''}` : modo === 'parcial' ? `Test: ${parciales(m)[+id]?.nombre || 'parcial'}` : modo === 'total' ? `Test final: Unidades ${m.unidades[0].num} a ${m.unidades[m.unidades.length - 1].num}` : 'Quiz del tema', back: s.back };
   if (!s.list.length) { view.innerHTML = `<div class="empty">No hay preguntas para esto todavía.</div>`; return; }
   if (s.i >= s.list.length) {
     const pct = Math.round((s.ok / s.list.length) * 100);
@@ -2110,6 +2110,7 @@ ROUTES.materias = () => {
     ${activas().map(fila).join('') || '<div class="empty">No hay materias activas.</div>'}
     <a class="btn block" href="#/materia">${I.plus} Nueva materia, tema propio o tesis</a>
     <a class="btn ghost block" href="#/proponer" data-act="prop-nuevo">${I.sparkle} Proponeme temas para aprender</a>
+    <label class="btn ghost block" style="cursor:pointer">${I.upload} Importar materia desde un archivo<input type="file" id="imp-mat" hidden accept=".json,application/json"></label>
     ${pe.length ? `<span class="kicker" style="margin-top:8px">Pendientes de retomar</span><p class="small muted" style="line-height:1.5;margin:0">Desaprobadas o sin rendir. Entran al plan de Hoy cuando tienen fecha de examen.</p>${pe.map(fila).join('')}` : ''}
     ${ce.length ? `<span class="kicker" style="margin-top:8px">Cerradas</span><p class="small muted" style="line-height:1.5;margin:0">Aprobadas y archivadas. No aparecen en Hoy, Temario ni en los repasos. Tu avance queda guardado.</p>${ce.map(fila).join('')}` : ''}
     <p class="small muted" style="line-height:1.5">El plan de Hoy reparte los temas entre las materias según la fecha de examen y los días que cursás: la del examen más cercano va primero, y el día antes de cursar suma temas de esa materia.</p>`;
@@ -2780,6 +2781,19 @@ document.addEventListener('keydown', (ev) => { if (ev.key === 'Enter' && ev.targ
 document.addEventListener('change', async (ev) => {
   const el = ev.target;
   if (el.dataset.act === 'oral-check' && session) { session.checked[el.dataset.k] = el.checked; return; }
+  if (el.id === 'imp-mat' && el.files[0]) {
+    try {
+      const j = JSON.parse(await el.files[0].text());
+      const mat = j && j.studio === 'materia' ? j.materia : j;
+      if (!mat || !mat.id || !mat.nombre || !Array.isArray(mat.unidades) || !mat.unidades.every((u) => Array.isArray(u.temas))) throw new Error('El archivo no es una materia de Studio.');
+      mat.propia = true; mat.t = Date.now();
+      setEstadoMat(mat.id, 'activa');
+      await guardarMateria(mat);
+      toast(`Materia importada: ${mat.nombre}`);
+      location.hash = '#/temario';
+    } catch (e) { toast(e.message || 'No pude leer el archivo.'); }
+    return;
+  }
   if (el.id === 'pa-file') { const f = el.files[0]; const o = $('#pa-fname'); if (o && f) o.textContent = f.name; return; }
   if (el.dataset.act === 'bq-todas') { busq.todas = el.checked; ROUTES.buscar(); return; }
   if (el.dataset.act === 'prop-otro' && prop?.propio) { prop.propio.otro[+el.dataset.i] = el.value.trim(); return; }
