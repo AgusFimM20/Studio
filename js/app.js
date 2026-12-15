@@ -8,7 +8,7 @@ import * as player from './player.js';
 import * as sync from './sync.js';
 import { DIAGRAMS, renderDiagram } from './diagrams.js';
 
-export const VERSION = '0.7.7';
+export const VERSION = '0.7.8';
 const $ = (sel, el = document) => el.querySelector(sel);
 const view = $('#view');
 
@@ -699,7 +699,7 @@ ROUTES.tema = (id) => {
       <a class="btn grow" href="${nextHref}" data-act="leer-sig" data-id="${id}">${ultimo ? `Terminé la Unidad ${esc(u.num)}: hacer el test` : `Siguiente: ${esc(u.temas[ti + 1].nombre.length > 34 ? u.temas[ti + 1].nombre.slice(0, 32) + '…' : u.temas[ti + 1].nombre)}`}</a>
     </nav>`;
   // Marca "visto" después de 40 segundos de lectura.
-  const tm = setTimeout(() => { if (estado(id) === 'pendiente') { setEstado(id, 'visto', true); toast('Tema marcado como visto'); route(); } }, 40000);
+  const tm = setTimeout(() => { if (estado(id) === 'pendiente') { setEstado(id, 'visto', true); toast('Tema marcado como visto'); document.querySelectorAll(`[data-act=estado][data-id="${id}"]`).forEach((b) => b.classList.toggle('on', b.dataset.v === 'visto')); } }, 40000);
   cleanup = () => clearTimeout(tm);
 };
 
