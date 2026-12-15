@@ -8,7 +8,7 @@ import * as player from './player.js';
 import * as sync from './sync.js';
 import { DIAGRAMS, renderDiagram } from './diagrams.js';
 
-export const VERSION = '0.7.5';
+export const VERSION = '0.7.6';
 const $ = (sel, el = document) => el.querySelector(sel);
 const view = $('#view');
 
@@ -615,6 +615,7 @@ ROUTES.temario = () => {
   const F = [['todos', 'Todos'], ['repasar', `A repasar · ${c.repasar}`], ['pendiente', `Pendientes · ${c.pendiente}`], ['visto', `Vistos · ${c.visto}`], ['aprendido', `Aprendidos · ${c.aprendido}`], ['falta', 'Faltaban en apuntes']];
   view.innerHTML = `
     ${selectorMaterias()}
+    ${m.tipo === 'tesis' ? cardMiParte(m) : ''}
     ${temasVacios(m).length ? `<section class="card col" style="gap:8px"><b>${temasVacios(m).length} temas todavía sin contenido</b><span class="small muted" style="line-height:1.5">Podés cargar tu material, o pedirle a la IA un primer resumen con preguntas para cada tema.</span><div class="btnrow"><a class="btn ghost sm" href="#/cargar">Cargar material</a>${state.settings.geminiKey || state.settings.groqKey || state.settings.openrouterKey ? `<button class="btn sm" data-act="gen-todo">${I.sparkle} Generar con IA</button>` : ''}</div><span class="small gen-estado" style="color:var(--accent)">${esc(genTodoEstado || '')}</span></section>` : ''}
     <section class="card col" style="gap:10px">
       <b>Recorrido completo</b>
@@ -668,6 +669,7 @@ ROUTES.tema = (id) => {
       ${it.oral.length ? `<a class="btn ghost sm" href="#/oral/tema/${id}">Oral</a>` : ''}
       ${it.tarjetas.length ? `<a class="btn ghost sm" href="#/repaso/tema/${id}">Tarjetas</a>` : ''}
       ${t.tipo === 'guion' ? `<a class="btn sm" href="#/ensayo/${id}">${I.clock} Ensayar con cronómetro</a>` : ''}
+      ${t.memo ? `<a class="btn sm" href="#/memo/${id}">Memorizar</a>` : ''}
     </div>
     ${state.audios[id] ? `<div class="row small muted" style="gap:8px">${I.head.replace('width="22" height="22"', 'width="16" height="16"')}<span class="grow">Audio con voz natural descargado · ${Math.max(1, Math.round((state.audios[id].dur || 0) / 60))} min</span><button class="btn ghost sm" style="height:32px;font-size:12px" data-act="share-audio" data-id="${id}">Guardar en Archivos</button></div>` : ''}
     ${panelPregunta(id)}
@@ -2309,8 +2311,8 @@ ROUTES.ensayo = (id) => {
   const ref = TEMAS.get(id);
   if (!ref) { view.innerHTML = '<div class="empty">No encontré el guion.</div>'; return; }
   const t = ref.tema;
-  const min = ref.materia.exposicionMin || 20;
-  top = { kicker: 'Ensayo de la exposición', title: `${min} minutos`, back: `#/tema/${id}` };
+  const min = t.minutos || ref.materia.exposicionMin || 20;
+  top = { kicker: t.minutos ? 'Ensayo de tu parte' : 'Ensayo de la exposición', title: `${min} minutos`, back: `#/tema/${id}` };
   const secciones = bloquesTema(t).map((b) => b.md).join('\n').split('\n').filter((l) => /^#{1,4}\s/.test(l)).map((l) => l.replace(/^#+\s*/, ''));
   if (!session || session.kind !== 'ensayo' || session.id !== id) session = { kind: 'ensayo', id, start: null, acc: 0, marks: [] };
   const s = session;
@@ -2335,6 +2337,157 @@ ROUTES.ensayo = (id) => {
   tick();
   const iv = setInterval(tick, 500);
   cleanup = () => clearInterval(iv);
+};
+
+
+// ---------- Tesis grupal: tu parte de la exposición ----------
+function cardMiParte(m) {
+  const u = m.unidades.find((x) => x.parte);
+  if (u) {
+    const total = u.temas.find((t) => t.tipo === 'guion');
+    return `<section class="card col" style="gap:8px"><b>Tu parte: ${esc(u.parte)}</b><span class="small muted" style="line-height:1.5">${u.temas.filter((t) => t.memo).length} intervenciones${total?.minutos ? `, unos ${total.minutos} min hablando` : ''}. Memorizalas con el pie de quien habla antes y ensayá con cronómetro.</span>
+      <div class="btnrow">${total ? `<a class="btn sm" href="#/tema/${total.id}">Ver mi parte</a><a class="btn ghost sm" href="#/memo/${u.temas.find((t) => t.memo)?.id || total.id}">Memorizar</a>` : ''}<a class="btn ghost sm" href="#/miparte">Cambiar</a></div></section>`;
+  }
+  return `<a class="card row" href="#/miparte"><span class="playbtn">${I.mic}</span><span class="col grow" style="gap:2px"><b>¿La exponen en grupo? Cargá tu parte</b><span class="small muted">Subí el PDF con lo que dice cada uno y elegí quién sos</span></span></a>`;
+}
+
+let parteJob = null; // { estado, r: {personas, bloques}, error }
+const PROMPT_PARTE = `Este documento es el guion de la exposición grupal de una defensa de tesis: dice qué dice cada integrante y en qué orden.
+Devolvé SOLO JSON: {"personas": ["nombre de cada integrante tal como figura, por ejemplo Persona A"], "bloques": [{"persona": "quién habla", "titulo": "tema de esa intervención en pocas palabras", "texto": "lo que dice, COPIADO TEXTUAL del documento"}]}
+Reglas: respetá el orden del documento. Un bloque por cada intervención seguida de una misma persona. Copiá el texto exacto, sin resumir, corregir ni agregar nada. Si hay indicaciones de tiempo o de diapositiva, dejalas dentro del texto entre corchetes.`;
+
+function parsearParteLocal(txt) {
+  const bloques = []; let cur = null;
+  for (const raw of txt.split(/\r?\n/)) {
+    const l = raw.trim(); if (!l) continue;
+    const mm = l.match(/^(persona\s+[a-z0-9]+|integrante\s+[a-z0-9]+|[A-ZÁÉÍÓÚÑ][a-záéíóúñ]+(?:\s[A-ZÁÉÍÓÚÑ][a-záéíóúñ]+)?)\s*[:\-–]\s*(.*)$/i);
+    if (mm && (/^(persona|integrante)/i.test(mm[1]) || mm[2])) { cur = { persona: mm[1].replace(/\s+/g, ' ').replace(/^\w/, (c) => c.toUpperCase()), titulo: '', texto: mm[2] || '' }; bloques.push(cur); }
+    else if (cur) cur.texto += (cur.texto ? '\n' : '') + l;
+  }
+  const personas = [...new Set(bloques.map((b) => b.persona))];
+  return { personas, bloques: bloques.filter((b) => b.texto.trim()) };
+}
+
+ROUTES.miparte = () => {
+  const m = materiaActual();
+  top = { kicker: 'Defensa de tesis', title: 'Tu parte', back: '#/temario' };
+  if (!m || m.tipo !== 'tesis') { view.innerHTML = '<div class="empty">Elegí primero la materia de la defensa.</div>'; return; }
+  const j = parteJob;
+  if (j && j.estado) { view.innerHTML = `<div class="card row small"><span class="spinner"></span><span>${esc(j.estado)}</span></div>`; return; }
+  if (j && j.r) {
+    const cuenta = (p) => j.r.bloques.filter((b) => b.persona === p).length;
+    const sug = j.r.personas.find((p) => /\bB\b/.test(p));
+    view.innerHTML = `<section class="card col" style="gap:8px"><b>¿Quién sos?</b><span class="small muted" style="line-height:1.5">Encontré ${j.r.personas.length} integrantes y ${j.r.bloques.length} intervenciones.</span>
+      <div class="col" style="gap:8px">${j.r.personas.map((p) => `<button class="btn ${p === sug ? '' : 'ghost'} block" data-act="parte-yo" data-p="${esc(p)}">${esc(p)} · ${cuenta(p)} intervenciones</button>`).join('')}</div></section>
+      <details class="card" style="padding:4px 16px"><summary style="cursor:pointer;padding:10px 0;font-weight:500">Ver cómo quedó repartido</summary><div class="col" style="gap:10px;padding-bottom:12px">${j.r.bloques.map((b) => `<div class="small" style="line-height:1.5"><b>${esc(b.persona)}${b.titulo ? ' · ' + esc(b.titulo) : ''}</b><br>${esc(b.texto.slice(0, 220))}${b.texto.length > 220 ? '...' : ''}</div>`).join('')}</div></details>
+      <button class="btn ghost sm" data-act="parte-reset">Subir otro archivo</button>`;
+    return;
+  }
+  view.innerHTML = `<p class="small muted" style="line-height:1.5;margin:0">Subí el documento con lo que dice cada integrante. La app separa las intervenciones, vos elegís quién sos y se arma una unidad "Mi parte" con tu texto, el pie de quien habla antes, tarjetas para memorizar y el ensayo con cronómetro.</p>
+    <label class="drop" style="cursor:pointer">${I.upload}<b id="pa-fname">Elegí el archivo</b><span class="small muted">PDF, Word o texto</span><input type="file" id="pa-file" hidden accept=".pdf,.docx,.txt,.md,application/pdf"></label>
+    <button class="btn block" data-act="parte-leer">Separar las partes</button>
+    ${!hayIA() ? '<p class="small muted" style="line-height:1.5">Sin clave de Gemini solo puedo leer Word o texto, y cada intervención tiene que empezar con el nombre y dos puntos, por ejemplo "Persona B: ...".</p>' : ''}
+    ${j && j.error ? `<div class="card small" style="color:#9A1B1B">${esc(j.error)}</div>` : ''}`;
+};
+
+async function leerParte() {
+  const file = $('#pa-file')?.files[0];
+  if (!file) { toast('Elegí el archivo.'); return; }
+  const ext = (file.name.split('.').pop() || '').toLowerCase();
+  parteJob = { estado: 'Leyendo el archivo...' }; ROUTES.miparte();
+  try {
+    let texto = null, part;
+    if (ext === 'docx') { await loadScript('./vendor/mammoth.browser.min.js'); texto = (await window.mammoth.extractRawText({ arrayBuffer: await file.arrayBuffer() })).value; }
+    else if (ext === 'txt' || ext === 'md') texto = await file.text();
+    let r = null;
+    if (hayIA()) {
+      part = texto != null ? { text: texto } : file.size < 15 * 1024 * 1024 ? { inline_data: { mime_type: file.type || 'application/pdf', data: await G.fileToBase64(file) } } : await G.uploadFile(state.settings, file).then((f) => ({ file_data: { mime_type: f.mimeType, file_uri: f.uri } }));
+      parteJob = { estado: 'Separando lo que dice cada integrante...' }; ROUTES.miparte();
+      r = await G.generate(state.settings, { json: true, temperature: 0.1, onWait: (sec) => { parteJob.estado = `Límite gratuito: reintento en ${sec} s...`; ROUTES.miparte(); }, parts: [part, { text: PROMPT_PARTE }] });
+      r = { personas: r.personas || [], bloques: (r.bloques || []).filter((b) => b && b.persona && b.texto) };
+      for (const b of r.bloques) if (!r.personas.includes(b.persona)) r.personas.push(b.persona);
+    } else if (texto != null) r = parsearParteLocal(texto);
+    else throw new Error('Para leer un PDF hace falta la clave de Gemini (Más, Ajustes). Con un Word o un texto funciona sin clave.');
+    if (!r.bloques.length) throw new Error('No encontré intervenciones separadas por integrante en el archivo.');
+    parteJob = { r };
+  } catch (e) { parteJob = { error: e.message || String(e) }; }
+  if (location.hash === '#/miparte') route();
+}
+
+const nPal = (x) => (String(x).match(/\S+/g) || []).length;
+const ultimas = (x, n) => { const w = String(x).replace(/\[[^\]]*\]/g, '').match(/\S+/g) || []; return (w.length > n ? '...' : '') + w.slice(-n).join(' '); };
+const oraciones = (x) => String(x).replace(/\s+/g, ' ').split(/(?<=[.!?])\s+(?=[A-ZÁÉÍÓÚÑ¿¡"“])/).map((o) => o.trim()).filter(Boolean);
+
+async function armarMiParte(persona) {
+  const m = materiaActual();
+  const { bloques } = parteJob.r;
+  const uid = `${m.id}-uP`;
+  const mios = bloques.map((b, i) => ({ ...b, i })).filter((b) => b.persona === persona);
+  const temas = [];
+  const totalPal = mios.reduce((a, b) => a + nPal(b.texto), 0);
+  // Los minutos de la exposición son del grupo: tu tiempo es la proporción de palabras que te tocan.
+  const palTodos = bloques.reduce((a, b) => a + nPal(b.texto), 0) || 1;
+  const min = Math.max(1, Math.round(m.exposicionMin ? m.exposicionMin * totalPal / palTodos : totalPal / 130));
+  temas.push({ id: `${uid}-t0`, nombre: 'Mi parte completa', tipo: 'guion', minutos: min,
+    bloques: [{ src: 'apuntes', titulo: `Lo que decís vos (${persona})`, md: mios.map((b, k) => `### ${k + 1}. ${b.titulo || 'Intervención ' + (k + 1)} (${Math.max(0.5, Math.round(min * nPal(b.texto) / totalPal * 2) / 2)} min)\n${b.i > 0 ? `*Antes: ${bloques[b.i - 1].persona}, "${ultimas(bloques[b.i - 1].texto, 18)}"*\n\n` : '*Arrancás vos.*\n\n'}${b.texto}`).join('\n\n') }],
+    tarjetas: [], quiz: [], oral: [] });
+  mios.forEach((b, k) => {
+    const prev = b.i > 0 ? bloques[b.i - 1] : null, next = bloques[b.i + 1];
+    const os = oraciones(b.texto);
+    const tarjetas = [{ f: prev ? `Pie: ${prev.persona} termina con "${ultimas(prev.texto, 14)}" ¿Cómo seguís?` : '¿Cómo arrancás la exposición?', b: os.slice(0, 2).join(' ') }];
+    for (let q = 1; q < os.length && tarjetas.length < 10; q++) tarjetas.push({ f: `Intervención ${k + 1}. Después de "${ultimas(os[q - 1], 12)}", ¿qué decís?`, b: os[q] });
+    if (next) tarjetas.push({ f: `¿Con qué terminás la intervención ${k + 1} y quién sigue?`, b: `"${ultimas(b.texto, 16)}" y sigue ${next.persona}.` });
+    temas.push({ id: `${uid}-t${k + 1}`, nombre: `${k + 1}. ${b.titulo || 'Intervención ' + (k + 1)}`, memo: true,
+      pie: prev ? { persona: prev.persona, texto: ultimas(prev.texto, 30) } : null, sigue: next ? next.persona : '',
+      bloques: [{ src: 'apuntes', titulo: 'Lo que decís', md: b.texto }, ...(prev ? [{ src: 'apuntes', titulo: `Antes habla ${prev.persona}`, md: `> ${ultimas(prev.texto, 30)}` }] : [])],
+      tarjetas, quiz: [], oral: [] });
+  });
+  temas.push({ id: `${uid}-t${mios.length + 1}`, nombre: 'La exposición completa, con todos', bloques: [{ src: 'apuntes', titulo: 'Orden de la exposición', md: bloques.map((b) => `**${b.persona}${b.persona === persona ? ' (vos)' : ''}${b.titulo ? ' · ' + b.titulo : ''}**\n\n${b.texto}`).join('\n\n') }], tarjetas: [], quiz: [], oral: [] });
+  const unidad = { id: uid, num: 'P', nombre: `Mi parte (${persona})`, parte: persona, temas };
+  const propias = (await kv.get('materias')) || [];
+  const mat = propias.find((x) => x.id === m.id);
+  if (!mat) throw new Error('No encontré la materia de la defensa.');
+  mat.unidades = mat.unidades.filter((u) => !u.parte);
+  const iD = mat.unidades.findIndex((u) => u.num === 'D');
+  mat.unidades.splice(iD + 1, 0, unidad);
+  mat.t = Date.now();
+  await guardarMateria(mat);
+  parteJob = null;
+  toast('Listo: tu parte quedó como unidad P');
+  location.hash = `#/tema/${uid}-t0`;
+  // Preguntas del tribunal sobre tu parte, en segundo plano
+  if (hayIA()) G.generate(state.settings, { json: true, temperature: 0.4, parts: [{ text: `En una defensa de tesis grupal, a esta persona le toca exponer esto:\n${mios.map((b) => b.texto).join('\n\n')}\nDevolvé SOLO JSON: {"oral": [{"q": "pregunta que el tribunal le haría sobre lo que expuso", "guia": ["punto para responder, sacado de su texto"]}]} con 4 a 6 preguntas. Español rioplatense.` }] })
+    .then((r) => { const x = state.extraItems[`${uid}-t0`] = state.extraItems[`${uid}-t0`] || { tarjetas: [], quiz: [], oral: [] }; (r.oral || []).forEach((o, i) => x.oral.push({ q: o.q, guia: o.guia || [], id: `${uid}-t0:trib${i}` })); save('extraItems'); if (location.hash === `#/tema/${uid}-t0`) route(); }).catch(() => {});
+}
+
+// Memorizar: el texto se va ocultando por niveles; tocás una palabra tapada para verla.
+const NIVELES_MEMO = ['Texto completo', 'Una de cada tres palabras tapada', 'Dos de cada tres tapadas', 'Solo la primera letra', 'Todo tapado'];
+ROUTES.memo = (id) => {
+  const ref = TEMAS.get(id);
+  if (!ref) { view.innerHTML = '<div class="empty">No encontré esa parte.</div>'; return; }
+  const u = ref.unidad, t = ref.tema;
+  const lista = u.temas.filter((x) => x.memo);
+  const k = lista.indexOf(t);
+  const nivel = +(sessionStorage.getItem('memo-nivel') || 0);
+  top = { kicker: `Memorizar · ${k + 1} de ${lista.length}`, title: t.nombre.replace(/^\d+\.\s*/, ''), back: `#/tema/${id}` };
+  const texto = (t.bloques[0] || {}).md || '';
+  let n = 0;
+  const html = esc(texto).split(/\n+/).map((par) => `<p>${par.split(/(\s+)/).map((w) => {
+    if (!w.trim()) return w;
+    n++;
+    const tapar = nivel === 4 || (nivel === 3) || (nivel === 2 && n % 3 !== 1) || (nivel === 1 && n % 3 === 0);
+    if (!tapar) return w;
+    const vis = nivel === 3 ? w.slice(0, 1) : '';
+    return `<span class="tapada" data-act="memo-w" data-w="${w}">${vis}${'_'.repeat(Math.max(1, Math.min(10, w.length - vis.length)))}</span>`;
+  }).join('')}</p>`).join('');
+  view.innerHTML = `
+    ${t.pie ? `<section class="card col" style="gap:4px;background:var(--bg)"><span class="small muted">Antes habla ${esc(t.pie.persona)}</span><span style="line-height:1.5;font-style:italic">"${esc(t.pie.texto)}"</span></section>` : '<section class="card small muted">Arrancás vos la exposición.</section>'}
+    <div class="seg" style="grid-template-columns:repeat(5,minmax(0,1fr))">${NIVELES_MEMO.map((_, i) => `<button class="${i === nivel ? 'on' : ''}" data-act="memo-nivel" data-v="${i}">${i}</button>`).join('')}</div>
+    <span class="small muted">${NIVELES_MEMO[nivel]}. ${nivel ? 'Decilo en voz alta y tocá una palabra tapada si te trabás.' : 'Leelo en voz alta dos o tres veces y subí de nivel.'}</span>
+    <article class="card prose memo" style="font-size:17px;line-height:1.7">${html}</article>
+    ${t.sigue ? `<span class="small muted">Después sigue ${esc(t.sigue)}.</span>` : ''}
+    <div class="btnrow">${k > 0 ? `<a class="btn ghost sm" href="#/memo/${lista[k - 1].id}">Anterior</a>` : ''}${nivel < 4 ? `<button class="btn sm" data-act="memo-nivel" data-v="${nivel + 1}">Tapar más</button>` : ''}${k < lista.length - 1 ? `<a class="btn ${nivel === 4 ? '' : 'ghost'} sm" href="#/memo/${lista[k + 1].id}">Siguiente intervención</a>` : ''}</div>
+    ${(t.tarjetas || []).length ? `<a class="btn ghost block" href="#/repaso/tema/${id}">Tarjetas de esta intervención</a>` : ''}`;
 };
 
 // ---------- Defensa de tesis ----------
@@ -2545,6 +2698,11 @@ document.addEventListener('click', async (ev) => {
     case 'aprobar-ok': { setEstadoMat(el.dataset.id, 'aprobada', { nota: ($('#ap-nota')?.value || '').trim(), fecha: $('#ap-fecha')?.value || '' }); sessionStorage.removeItem('aprobar'); toast('Materia aprobada'); route(); break; }
     case 'cursa': { const id = el.dataset.id, d = +el.dataset.d; const cu = state.settings.cursada || {}; const ds = new Set(cursada(id)); ds.has(d) ? ds.delete(d) : ds.add(d); cu[id] = { dias: [...ds].sort(), t: Date.now() }; state.settings.cursada = cu; save('settings'); route(); break; }
     case 'prop-propio': case 'prop-aop': case 'prop-reaclarar': case 'prop-directo': case 'prop-nuevo': case 'prop-op': case 'prop-ver': case 'prop-otros': case 'prop-todos': case 'prop-crear': await propAccion(act, el); break;
+    case 'parte-leer': await leerParte(); break;
+    case 'parte-reset': parteJob = null; route(); break;
+    case 'parte-yo': try { await armarMiParte(el.dataset.p); } catch (e) { toast(e.message); } break;
+    case 'memo-nivel': sessionStorage.setItem('memo-nivel', el.dataset.v); { const y = window.scrollY; route(); window.scrollTo(0, y); } break;
+    case 'memo-w': el.textContent = el.dataset.w; el.classList.remove('tapada'); el.classList.add('vista'); break;
     case 'plan-filtro': sessionStorage.setItem('plan-filtro', el.dataset.v); route(); break;
     case 'del-materia': if (confirm('¿Borrar esta materia y su contenido? Tu avance en ella se pierde.')) { const l = ((await kv.get('materias')) || []).filter((x) => x.id !== el.dataset.id); await kv.set('materias', l); state.tomb[el.dataset.id] = Date.now(); save('tomb'); if (state.settings.materia === el.dataset.id) state.settings.materia = ''; save('settings'); await loadContent(); route(); } break;
     case 'gen-tema': { const out = $('#gen-out'); out.textContent = 'Generando...'; try { await generarUno(el.dataset.id, (sec, prov) => { out.textContent = prov ? `Probando con ${prov}...` : `Límite gratuito: reintento en ${sec} s...`; }); route(); } catch (e) { out.textContent = e.message; } break; }
@@ -2622,6 +2780,7 @@ document.addEventListener('keydown', (ev) => { if (ev.key === 'Enter' && ev.targ
 document.addEventListener('change', async (ev) => {
   const el = ev.target;
   if (el.dataset.act === 'oral-check' && session) { session.checked[el.dataset.k] = el.checked; return; }
+  if (el.id === 'pa-file') { const f = el.files[0]; const o = $('#pa-fname'); if (o && f) o.textContent = f.name; return; }
   if (el.dataset.act === 'bq-todas') { busq.todas = el.checked; ROUTES.buscar(); return; }
   if (el.dataset.act === 'prop-otro' && prop?.propio) { prop.propio.otro[+el.dataset.i] = el.value.trim(); return; }
   if (el.dataset.act === 'prop-sel') { const k = +el.dataset.k; el.checked ? prop.sel.add(k) : prop.sel.delete(k); const y = window.scrollY; ROUTES.proponer(); window.scrollTo(0, y); return; }
