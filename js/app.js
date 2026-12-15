@@ -8,7 +8,7 @@ import * as player from './player.js';
 import * as sync from './sync.js';
 import { DIAGRAMS, renderDiagram } from './diagrams.js';
 
-export const VERSION = '0.7.8';
+export const VERSION = '0.7.9';
 const $ = (sel, el = document) => el.querySelector(sel);
 const view = $('#view');
 
@@ -620,7 +620,7 @@ ROUTES.temario = () => {
     <section class="card col" style="gap:10px">
       <b>Recorrido completo</b>
       <span class="small muted" style="line-height:1.5">Leés cada unidad tema por tema con la flecha. Al terminar cada unidad, test${parciales(m).length ? '; al cerrar cada parcial, test del parcial' : ''}; al final, test de todo el programa.</span>
-      <div class="btnrow"><a class="btn sm" href="#/leer/${(ultimaLectura(m) || {}).u || m.unidades[0].id}/${(ultimaLectura(m) || {}).i || 0}">${ultimaLectura(m) ? 'Seguir donde quedé' : 'Empezar por la Unidad ' + m.unidades[0].num}</a>${parciales(m).map((p, k) => `<a class="btn ghost sm" href="#/quiz/parcial/${k}">Test ${esc(p.nombre.toLowerCase())}</a>`).join('')}<a class="btn ghost sm" href="#/quiz/total">Test final (I a V)</a><a class="btn ghost sm" href="#/resumen">${I.book} Apuntes completos</a></div>
+      <div class="btnrow"><a class="btn sm" href="#/leer/${(ultimaLectura(m) || {}).u || m.unidades[0].id}/${(ultimaLectura(m) || {}).i || 0}">${ultimaLectura(m) ? 'Seguir donde quedé' : 'Empezar por la Unidad ' + m.unidades[0].num}</a>${parciales(m).map((p, k) => `<a class="btn ghost sm" href="#/quiz/parcial/${k}">Test ${esc(p.nombre.toLowerCase())}</a>`).join('')}<a class="btn ghost sm" href="#/quiz/total">Test final (${m.unidades[0].num} a ${m.unidades[m.unidades.length - 1].num})</a><a class="btn ghost sm" href="#/resumen">${I.book} Apuntes completos</a></div>
       <a class="btn block" href="#/rapido/${m.unidades[0].id}">${I.bolt} Repaso rápido: lo central de cada tema, unidad por unidad</a>
       <a class="btn ghost block" href="#/escrito/${m.unidades[0].id}">Repaso escrito: respondés y se chequean las palabras clave</a>
       <button class="btn ghost sm" data-act="renovar" data-modo="total" data-id="">${I.sparkle} Nuevas preguntas</button><span class="small" id="renovar-out" style="color:var(--accent)">${esc(renovarEstado)}</span>
