@@ -8,7 +8,7 @@ import * as player from './player.js';
 import * as sync from './sync.js';
 import { DIAGRAMS, renderDiagram } from './diagrams.js';
 
-export const VERSION = '0.7.9';
+export const VERSION = '0.8.0';
 const $ = (sel, el = document) => el.querySelector(sel);
 const view = $('#view');
 
@@ -262,7 +262,7 @@ async function route() {
   if (cleanup) { try { cleanup(); } catch (e) {} cleanup = null; }
   top = { kicker: '', title: '', back: null };
   let fn = ROUTES[name] || ROUTES.hoy;
-  if (!materiaActual() && !['mas', 'materias', 'materia', 'ajustes', 'tema', 'buscar', 'proponer'].includes(name)) fn = ROUTES.sinMaterias;
+  if (!materiaActual() && !['mas', 'materias', 'materia', 'ajustes', 'tema', 'buscar', 'proponer', 'importar'].includes(name)) fn = ROUTES.sinMaterias;
   view.innerHTML = '';
   await fn(...rest.map(decodeURIComponent));
   renderTop();
@@ -2369,6 +2369,34 @@ function parsearParteLocal(txt) {
   return { personas, bloques: bloques.filter((b) => b.texto.trim()) };
 }
 
+async function importarMateria(j) {
+  const mat = j && j.studio === 'materia' ? j.materia : j;
+  if (!mat || !mat.id || !mat.nombre || !Array.isArray(mat.unidades) || !mat.unidades.every((u) => Array.isArray(u.temas))) throw new Error('El archivo no es una materia de Studio.');
+  mat.propia = true; mat.t = Date.now();
+  setEstadoMat(mat.id, 'activa');
+  await guardarMateria(mat);
+  toast(`Materia cargada: ${mat.nombre}`);
+  location.replace('#/temario');
+  autoSync();
+}
+// Importar desde un enlace: el archivo está cifrado en el sitio y la clave va solo en el enlace (después del #, no viaja al servidor).
+ROUTES.importar = async (nombre, clave) => {
+  top = { kicker: 'Materias', title: 'Cargando materia' };
+  view.innerHTML = '<div class="card row small"><span class="spinner"></span><span>Descargando y abriendo la materia...</span></div>';
+  try {
+    if (!/^[\w-]+$/.test(nombre || '') || !clave) throw new Error('El enlace está incompleto.');
+    const r = await fetch(`./imports/${nombre}.enc?t=${Date.now()}`, { cache: 'no-store' });
+    if (!r.ok) throw new Error('No encontré el archivo. Revisá la conexión.');
+    const datos = Uint8Array.from(atob((await r.text()).trim()), (c) => c.charCodeAt(0));
+    const raw = Uint8Array.from(atob(clave.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
+    const key = await crypto.subtle.importKey('raw', raw, 'AES-GCM', false, ['decrypt']);
+    const plano = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: datos.slice(0, 12) }, key, datos.slice(12));
+    await importarMateria(JSON.parse(new TextDecoder().decode(plano)));
+  } catch (e) {
+    view.innerHTML = `<div class="card small" style="color:#9A1B1B;line-height:1.5">${esc(e.name === 'OperationError' ? 'La clave del enlace no coincide con el archivo.' : e.message || String(e))}</div><a class="btn ghost block" href="#/materias">Ir a Materias</a>`;
+  }
+};
+
 ROUTES.miparte = () => {
   const m = materiaActual();
   top = { kicker: 'Defensa de tesis', title: 'Tu parte', back: '#/temario' };
@@ -2783,14 +2811,7 @@ document.addEventListener('change', async (ev) => {
   if (el.dataset.act === 'oral-check' && session) { session.checked[el.dataset.k] = el.checked; return; }
   if (el.id === 'imp-mat' && el.files[0]) {
     try {
-      const j = JSON.parse(await el.files[0].text());
-      const mat = j && j.studio === 'materia' ? j.materia : j;
-      if (!mat || !mat.id || !mat.nombre || !Array.isArray(mat.unidades) || !mat.unidades.every((u) => Array.isArray(u.temas))) throw new Error('El archivo no es una materia de Studio.');
-      mat.propia = true; mat.t = Date.now();
-      setEstadoMat(mat.id, 'activa');
-      await guardarMateria(mat);
-      toast(`Materia importada: ${mat.nombre}`);
-      location.hash = '#/temario';
+      await importarMateria(JSON.parse(await el.files[0].text()));
     } catch (e) { toast(e.message || 'No pude leer el archivo.'); }
     return;
   }

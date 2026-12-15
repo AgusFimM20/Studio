@@ -1,5 +1,5 @@
 // Service worker: guarda la app y el contenido para usarla sin conexión.
-const VERSION = '0.7.9';
+const VERSION = '0.8.0';
 const CACHE = 'studio-' + VERSION;
 const FILES = [
   './', './index.html', './manifest.webmanifest', './css/app.css',
@@ -31,6 +31,7 @@ self.addEventListener('fetch', (e) => {
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return; // Gemini y otros servicios van directo a la red.
+  if (url.pathname.includes('/imports/')) return; // archivos para importar: siempre de la red
   e.respondWith((async () => {
     const cache = await caches.open(CACHE);
     const hit = await cache.match(req, { ignoreSearch: true });
