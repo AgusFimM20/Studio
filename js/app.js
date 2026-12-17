@@ -8,7 +8,7 @@ import * as player from './player.js';
 import * as sync from './sync.js';
 import { DIAGRAMS, renderDiagram } from './diagrams.js';
 
-export const VERSION = '0.9.1';
+export const VERSION = '0.9.2';
 const $ = (sel, el = document) => el.querySelector(sel);
 const view = $('#view');
 
@@ -2923,11 +2923,10 @@ let bucle = null; // { ids, frases, k, vuelta, wl }
 function bucleFrases(ids) {
   return ids.flatMap((id) => { const t = TEMAS.get(id)?.tema; return t ? oraciones(guionDe(t).replace(/\(Maximiliano:[^)]*\)/g, '')) : []; });
 }
-async function bucleIniciar(ids) {
+function bucleIniciar(ids) {
   bucleDetener(false);
   if (!window.speechSynthesis) { toast('Este navegador no puede leer en voz alta.'); return; }
   const b = bucle = { ids, frases: bucleFrases(ids), k: 0, vuelta: 1 };
-  try { b.wl = await navigator.wakeLock?.request('screen'); } catch (e) {}
   audioSesion('playback');
   const vs = speechSynthesis.getVoices();
   const voz = vs.find((x) => /^es[-_]AR/i.test(x.lang)) || vs.find((x) => /^es[-_](US|MX|419)/i.test(x.lang)) || vs.find((x) => /^es/i.test(x.lang));
@@ -2941,7 +2940,9 @@ async function bucleIniciar(ids) {
     speechSynthesis.speak(u);
   };
   if (speechSynthesis.speaking) speechSynthesis.cancel();
+  // iOS solo deja hablar si la voz arranca dentro del toque: primero hablar, después pedir la pantalla encendida.
   decir(); refrescarBucle();
+  try { navigator.wakeLock?.request('screen').then((w) => { if (bucle === b) b.wl = w; else w.release(); }).catch(() => {}); } catch (e) {}
 }
 function bucleDetener(re = true) {
   if (!bucle) return;
