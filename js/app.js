@@ -8,7 +8,7 @@ import * as player from './player.js';
 import * as sync from './sync.js';
 import { DIAGRAMS, renderDiagram } from './diagrams.js';
 
-export const VERSION = '0.8.3';
+export const VERSION = '0.8.4';
 const $ = (sel, el = document) => el.querySelector(sel);
 const view = $('#view');
 
@@ -260,7 +260,7 @@ async function route() {
   const hash = location.hash.replace(/^#\/?/, '') || 'hoy';
   const [name, ...rest] = hash.split('/');
   if (cleanup) { try { cleanup(); } catch (e) {} cleanup = null; }
-  if (grab && grab.estado === 'grabando' && !location.hash.startsWith(`#/grabar/${grab.id}`)) grabarFin();
+  if (grab && ['grabando', 'pie', 'preparando'].includes(grab.estado) && !location.hash.startsWith(`#/grabar/${grab.id}`)) grabarFin();
   top = { kicker: '', title: '', back: null };
   let fn = ROUTES[name] || ROUTES.hoy;
   if (!materiaActual() && !['mas', 'materias', 'materia', 'ajustes', 'tema', 'buscar', 'proponer', 'importar'].includes(name)) fn = ROUTES.sinMaterias;
@@ -2541,7 +2541,7 @@ async function grabarInicio(id, video) {
     const mime = tipos.find((x) => window.MediaRecorder && MediaRecorder.isTypeSupported(x)) || '';
     const rec = new MediaRecorder(stream, { ...(mime ? { mimeType: mime } : {}), ...(video ? { videoBitsPerSecond: 600000 } : {}), audioBitsPerSecond: 64000 });
     if (grab?.url) URL.revokeObjectURL(grab.url);
-    grab = { id, rec, chunks: [], stream, t0: Date.now(), seg: 0, mime: rec.mimeType || mime, video, estado: 'grabando' };
+    grab = { id, rec, chunks: [], stream, t0: Date.now(), seg: 0, mime: rec.mimeType || mime, video, estado: 'preparando' };
     rec.ondataavailable = (e) => e.data.size && grab.chunks.push(e.data);
     rec.onstop = () => {
       grab.stream.getTracks().forEach((x) => x.stop());
@@ -2550,13 +2550,34 @@ async function grabarInicio(id, video) {
       grab.estado = 'listo'; clearInterval(grab.timer);
       if (location.hash === `#/grabar/${id}`) route();
     };
-    rec.start(1000);
-    grab.timer = setInterval(() => { grab.seg = (Date.now() - grab.t0) / 1000; const o = $('#gr-reloj'); if (o) o.textContent = fmtSeg(grab.seg); }, 250);
-    route();
-    if (video) { const v = $('#gr-vivo'); if (v) { v.srcObject = stream; v.play().catch(() => {}); } }
+    const arrancar = () => {
+      if (!grab || grab.rec !== rec || grab.estado === 'listo') return;
+      grab.estado = 'grabando'; grab.t0 = Date.now(); rec.start(1000);
+      grab.timer = setInterval(() => { grab.seg = (Date.now() - grab.t0) / 1000; const o = $('#gr-reloj'); if (o) o.textContent = fmtSeg(grab.seg); }, 250);
+      route();
+      if (video) { const v = $('#gr-vivo'); if (v) { v.srcObject = stream; v.play().catch(() => {}); } }
+    };
+    const t = TEMAS.get(id)?.tema;
+    if (t?.pie && sessionStorage.getItem('gr-pie') !== '0' && window.speechSynthesis) {
+      grab.estado = 'pie'; route();
+      const u = new SpeechSynthesisUtterance(t.pie.texto.replace(/^\.\.\./, ''));
+      u.lang = 'es-AR'; u.rate = 1;
+      const v = speechSynthesis.getVoices().find((x) => /^es[-_]AR/i.test(x.lang)) || speechSynthesis.getVoices().find((x) => /^es/i.test(x.lang));
+      if (v) u.voice = v;
+      let hecho = false; const fin = () => { if (!hecho) { hecho = true; setTimeout(arrancar, 300); } };
+      u.onend = fin; u.onerror = fin;
+      setTimeout(fin, (t.pie.texto.split(' ').length / 2.3 + 3) * 1000);
+      speechSynthesis.cancel(); speechSynthesis.speak(u);
+      return;
+    }
+    arrancar();
   } catch (e) { toast(e.name === 'NotAllowedError' ? 'Permití el micrófono (y la cámara) para grabar.' : 'No pude empezar a grabar: ' + e.message); }
 }
-function grabarFin() { if (grab?.rec && grab.rec.state !== 'inactive') { grab.seg = (Date.now() - grab.t0) / 1000; grab.rec.stop(); } }
+function grabarFin() {
+  if (!grab?.rec) return;
+  if (grab.rec.state !== 'inactive') { grab.seg = (Date.now() - grab.t0) / 1000; grab.rec.stop(); }
+  else if (grab.estado === 'pie' || grab.estado === 'preparando') { try { speechSynthesis.cancel(); } catch (e) {} grab.stream.getTracks().forEach((x) => x.stop()); grab = null; if (location.hash.startsWith('#/grabar/')) route(); }
+}
 
 async function evaluarGrabacion(t) {
   if (!hayIA()) { grab.error = 'Para evaluar hace falta la clave de Gemini (Más, Ajustes). El tiempo ya lo tenés.'; route(); return; }
@@ -2623,11 +2644,14 @@ ROUTES.grabar = (id) => {
   const camOn = sessionStorage.getItem('gr-cam') === '1';
   let html = `${t.pie ? `<section class="card col" style="gap:4px;background:var(--bg)"><span class="small muted">Antes habla ${esc(t.pie.persona)}</span><span style="line-height:1.5;font-style:italic">"${esc(t.pie.texto)}"</span></section>` : ''}
     <span class="small muted">Objetivo: unos ${fmtSeg(obj)}, al ritmo del guion del grupo (${PPM_GRUPO} palabras por minuto). Decilo de memoria, sin mirar el texto.</span>`;
-  if (!g || g.estado === 'grabando') {
+  if (g && (g.estado === 'pie' || g.estado === 'preparando')) {
+    html += `<div class="col" style="align-items:center;gap:12px;padding:18px 0"><span class="spinner"></span><b>${g.estado === 'pie' ? `Escuchá el pie de ${esc(t.pie.persona)}...` : 'Preparando el micrófono...'}</b><span class="small muted">Cuando termina, empieza a grabar solo.</span><button class="btn ghost sm" data-act="gr-stop">Cancelar</button></div>`;
+  } else if (!g || g.estado === 'grabando') {
     const rec = g && g.estado === 'grabando';
     html += `${rec && g.video ? '<video id="gr-vivo" muted playsinline style="width:100%;border-radius:12px;background:#000;transform:scaleX(-1)"></video>' : ''}
       <div class="col" style="align-items:center;gap:12px;padding:18px 0"><span id="gr-reloj" style="font:600 44px/1 'Space Grotesk',sans-serif">${fmtSeg(rec ? g.seg : 0)}</span>
       ${rec ? '<button class="btn block" data-act="gr-stop" style="background:#9A1B1B">Terminar</button>' : `<button class="btn block" data-act="gr-start">${I.mic} Empezar a grabar</button>
+      ${t.pie ? `<label class="check" style="border:none;padding:0"><input type="checkbox" data-act="gr-pie" ${sessionStorage.getItem('gr-pie') !== '0' ? 'checked' : ''}><span>Escuchar el pie de ${esc(t.pie.persona)} antes de empezar</span></label>` : ''}
       <label class="check" style="border:none;padding:0"><input type="checkbox" data-act="gr-cam" ${camOn ? 'checked' : ''}><span>Con cámara, para evaluar postura y gestos</span></label>`}</div>`;
   } else {
     const dif = g.seg - obj; const ppm = g.res ? Math.round(palabrasDe(g.res.transcripcion || '').length / Math.max(1, g.seg) * 60) : 0;
@@ -2990,6 +3014,7 @@ document.addEventListener('change', async (ev) => {
     } catch (e) { toast(e.message || 'No pude leer el archivo.'); }
     return;
   }
+  if (el.dataset.act === 'gr-pie') { sessionStorage.setItem('gr-pie', el.checked ? '1' : '0'); return; }
   if (el.dataset.act === 'gr-cam') { sessionStorage.setItem('gr-cam', el.checked ? '1' : '0'); return; }
   if (el.id === 'pa-file') { const f = el.files[0]; const o = $('#pa-fname'); if (o && f) o.textContent = f.name; return; }
   if (el.dataset.act === 'bq-todas') { busq.todas = el.checked; ROUTES.buscar(); return; }
