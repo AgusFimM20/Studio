@@ -8,7 +8,7 @@ import * as player from './player.js';
 import * as sync from './sync.js';
 import { DIAGRAMS, renderDiagram } from './diagrams.js';
 
-export const VERSION = '0.9.2';
+export const VERSION = '0.9.3';
 const $ = (sel, el = document) => el.querySelector(sel);
 const view = $('#view');
 
@@ -2598,6 +2598,10 @@ async function grabarInicio(id, video, sinPie = false, reinicios = 0) {
       g.blob = new Blob(g.chunks, { type: g.mime || (video ? 'video/mp4' : 'audio/mp4') });
       g.url = URL.createObjectURL(g.blob);
       g.estado = 'listo'; clearInterval(g.timer);
+      // Se guarda enseguida: si el iPhone cierra la app en segundo plano, la grabación no se pierde.
+      g.f = Date.now();
+      kv.set(`ens:${id}:${g.f}`, { f: g.f, id, seg: g.seg, video: g.video, mime: g.mime, blob: g.blob, res: null, pendiente: true, reinicios: g.reinicios || 0, examen: !!g.examen }).catch(() => {});
+      { const h = state.settings.ensayosVoz || {}; (h[id] = h[id] || []).push({ f: g.f, seg: Math.round(g.seg), pct: null, guardado: true, pendiente: true }); h[id] = h[id].slice(-10); state.settings.ensayosVoz = h; save('settings'); }
       if (grab === g) grab = null;
       const cerrar = () => {
         if (g.vivo && g.vivo.trim().split(/\s+/).length >= 3) g.rapida = compararGuion(guionDe(t), g.vivo);
@@ -2659,7 +2663,7 @@ function modelosLivianos() {
 // y otro con la devolución de pronunciación, expresión y ejercicios.
 async function evaluarGrabacion(t, g) {
   if (!hayIA()) { g.error = 'Para evaluar hace falta la clave de Gemini (Más, Ajustes). El tiempo ya lo tenés.'; if (location.hash === `#/grabar/${t.id}`) route(); return; }
-  g.estado = 'evaluando'; g.error = ''; g.res = null; g.f = Date.now(); if (location.hash === `#/grabar/${t.id}`) route();
+  g.estado = 'evaluando'; g.error = ''; g.res = null; g.f = g.f || Date.now(); if (location.hash === `#/grabar/${t.id}`) route();
   const aca = () => location.hash === `#/grabar/${t.id}` && grabs[t.id] === g;
   const nom = t.nombre.replace(/^\d+\.\s*/, '');
   const onWait = (sec) => { const o = $('#gr-est'); if (o) o.textContent = `Límite gratuito: sigo en ${sec} s...`; };
@@ -2695,9 +2699,11 @@ Devolvé SOLO JSON: {"cambios": [{"i": número, "equivalente": true o false}]}` 
             cmp.pctSentido = Math.min(100, Math.round((okSentido / Math.max(1, palabrasDe(guion).length)) * 100));
           } catch (e) {}
         }
-        const h = state.settings.ensayosVoz || {}; (h[t.id] = h[t.id] || []).push({ f: g.f, seg: Math.round(g.seg), pct: cmp.pct }); h[t.id] = h[t.id].slice(-10);
+        const h = state.settings.ensayosVoz || {}; h[t.id] = h[t.id] || [];
+        let e = h[t.id].find((x) => x.f === g.f);
+        if (!e) { e = { f: g.f, seg: Math.round(g.seg), guardado: true }; h[t.id].push(e); h[t.id] = h[t.id].slice(-10); }
+        e.pct = cmp.pct; e.pendiente = false; if (cmp.pctSentido != null) e.sentido = cmp.pctSentido;
         state.settings.ensayosVoz = h; save('settings');
-        if (cmp.pctSentido != null) { h[t.id][h[t.id].length - 1].sentido = cmp.pctSentido; save('settings'); }
         if (aca()) route();
       });
     const pDev = G.generate(state.settings, { json: true, rapido: true, temperature: 0.3, onWait, parts: [part, { text: `Es un ensayo de una defensa oral de tesis en español rioplatense. La persona dice de memoria este fragmento de su guion:
@@ -2778,6 +2784,14 @@ ROUTES.intento = async (id, f) => {
   top = { kicker: 'Intento guardado', title: ref ? ref.tema.nombre.replace(/^\d+\.\s*/, '') : 'Intento', back: `#/grabar/${id}` };
   const x = await kv.get(`ens:${id}:${f}`);
   if (!ref || !x) { view.innerHTML = '<div class="empty">No encontré ese intento. Solo se guardan los evaluados desde la versión 0.8.8, en este dispositivo.</div>'; return; }
+  if (!x.res) {
+    const url = x.blob ? URL.createObjectURL(x.blob) : '';
+    view.innerHTML = `<section class="card col" style="gap:8px"><b>${fmtSeg(x.seg)} · sin evaluar</b>${url ? (x.video ? `<video src="${url}" controls playsinline style="width:100%;border-radius:12px;background:#000"></video>` : `<audio src="${url}" controls style="width:100%"></audio>`) : ''}</section>
+      <button class="btn block" data-act="int-eval" data-id="${id}" data-f="${f}">${I.sparkle} Evaluar esta grabación</button>
+      <button class="btn ghost sm" data-act="int-borrar" data-k="ens:${id}:${f}" data-id="${id}" data-f="${f}">Borrar</button>`;
+    cleanup = () => { if (url) URL.revokeObjectURL(url); };
+    return;
+  }
   const g = { ...x, estado: 'evaluado', url: x.blob ? URL.createObjectURL(x.blob) : '', rapida: !!x.rapida };
   view.innerHTML = `<span class="small muted">${new Date(x.f).toLocaleString('es-AR', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' })}</span>${resultadoHTML(ref.tema, g, objetivoSeg(ref.tema))}
     <div class="btnrow"><a class="btn sm" href="#/grabar/${id}">Grabar de nuevo</a><button class="btn ghost sm" data-act="int-borrar" data-k="ens:${id}:${f}" data-id="${id}" data-f="${f}">Borrar este intento</button></div>`;
@@ -2785,7 +2799,7 @@ ROUTES.intento = async (id, f) => {
 };
 async function guardarIntento(t, g) {
   try {
-    await kv.set(`ens:${t.id}:${g.f}`, { f: g.f, id: t.id, seg: g.seg, video: g.video, mime: g.mime, blob: g.blob, res: g.res, reinicios: g.reinicios || 0, examen: !!g.examen });
+    await kv.set(`ens:${t.id}:${g.f}`, { f: g.f, id: t.id, seg: g.seg, video: g.video, mime: g.mime, blob: g.blob, res: g.res, pendiente: false, reinicios: g.reinicios || 0, examen: !!g.examen });
     const h = state.settings.ensayosVoz || {}; const e = (h[t.id] || []).find((x) => x.f === g.f); if (e) { e.guardado = true; save('settings'); }
     // Se guardan los últimos 10 intentos de cada intervención
     const ks = (await kv.keys()).filter((k) => String(k).startsWith(`ens:${t.id}:`)).sort();
@@ -2831,7 +2845,7 @@ ROUTES.grabar = (id) => {
     html += resultadoHTML(t, g, obj);
     html += `<div class="btnrow"><button class="btn ghost sm" data-act="gr-otra">Grabar de nuevo</button>${k < lista.length - 1 ? `<a class="btn sm" href="#/grabar/${lista[k + 1].id}">Siguiente intervención</a>` : ''}</div>`;
   }
-  if (hist.length) html += `<section class="card col" style="gap:4px"><span class="small muted">Tus últimos intentos</span>${hist.slice().reverse().map((h) => { const txt = `${new Date(h.f).toLocaleString('es-AR', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' })} · ${fmtSeg(h.seg)} · ${h.pct}% exacto${h.sentido != null ? ` · ${h.sentido}% con el sentido` : ''}${h.rapida ? ' · rápida' : ''}`; return h.guardado ? `<a class="small" href="#/intento/${id}/${h.f}" style="color:var(--accent);font-weight:500;padding:4px 0">${txt} · Ver corrección</a>` : `<span class="small" style="padding:4px 0">${txt}</span>`; }).join('')}</section>`;
+  if (hist.length) html += `<section class="card col" style="gap:4px"><span class="small muted">Tus últimos intentos</span>${hist.slice().reverse().map((h) => { const txt = `${new Date(h.f).toLocaleString('es-AR', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' })} · ${fmtSeg(h.seg)} · ${h.pct == null ? 'sin evaluar' : h.pct + '% exacto'}${h.sentido != null ? ` · ${h.sentido}% con el sentido` : ''}${h.rapida ? ' · rápida' : ''}`; return h.guardado ? `<a class="small" href="#/intento/${id}/${h.f}" style="color:var(--accent);font-weight:500;padding:4px 0">${txt} · ${h.pct == null ? 'Escuchar y evaluar' : 'Ver corrección'}</a>` : `<span class="small" style="padding:4px 0">${txt}</span>`; }).join('')}</section>`;
   html += `<div class="btnrow">${k > 0 ? `<a class="btn ghost sm" href="#/grabar/${lista[k - 1].id}">Anterior</a>` : ''}<a class="btn ghost sm" href="#/memo/${id}">Repasar el texto</a></div>
     <p class="small muted" style="line-height:1.5">El porcentaje sale de comparar lo que transcribe Gemini con tu guion, así que si entiende mal una palabra cuenta como error. La pronunciación y la expresión son una opinión de la IA: tomalas como guía.</p>`;
   view.innerHTML = html;
@@ -3211,6 +3225,9 @@ document.addEventListener('click', async (ev) => {
     case 'gr-start': { const gid = location.hash.split('/')[2]; const re = +(sessionStorage.getItem('gr-reinicios-' + gid) || 0); sessionStorage.removeItem('gr-reinicios-' + gid); await grabarInicio(gid, sessionStorage.getItem('gr-cam') === '1', false, re); break; }
     case 'gr-stop': grabarFin(); break;
     case 'gr-reini': grabarReiniciar(); break;
+    case 'int-eval': { const x = await kv.get(`ens:${el.dataset.id}:${el.dataset.f}`); const ref = TEMAS.get(el.dataset.id); if (!x || !ref) break;
+      const g = grabs[el.dataset.id] = { ...x, estado: 'listo', url: x.blob ? URL.createObjectURL(x.blob) : '' };
+      location.hash = `#/grabar/${el.dataset.id}`; evaluarGrabacion(ref.tema, g); break; }
     case 'bucle': bucleIniciar(el.dataset.ids.split(',')); break;
     case 'bucle-stop': bucleDetener(); break;
     case 'rp-start': { const gid = location.hash.split('/')[2]; if (grabs[gid] && !['evaluando', 'parcial'].includes(grabs[gid].estado)) delete grabs[gid]; else if (grabs[gid]) delete grabs[gid]; rapidaIniciar(gid); break; }
@@ -3218,7 +3235,13 @@ document.addEventListener('click', async (ev) => {
     case 'rp-cancel': rapidaCancelar(); break;
     case 'int-borrar': { await kv.del(el.dataset.k); const h = state.settings.ensayosVoz || {}; h[el.dataset.id] = (h[el.dataset.id] || []).filter((x) => String(x.f) !== el.dataset.f); save('settings'); toast('Intento borrado'); location.hash = `#/grabar/${el.dataset.id}`; break; }
     case 'gr-otra': { const gid = location.hash.split('/')[2]; const og = grabs[gid];
-      if (og) { if (!['evaluando', 'parcial'].includes(og.estado) && og.url) URL.revokeObjectURL(og.url); delete grabs[gid]; } // si se está evaluando, sigue en segundo plano y se guarda en Tus últimos intentos
+      if (og) {
+        if (!['evaluando', 'parcial'].includes(og.estado)) {
+          if (og.url) URL.revokeObjectURL(og.url);
+          if (og.estado === 'listo' && og.f && !og.res) { kv.del(`ens:${gid}:${og.f}`).catch(() => {}); const h = state.settings.ensayosVoz || {}; h[gid] = (h[gid] || []).filter((x) => x.f !== og.f); save('settings'); }
+        }
+        delete grabs[gid];
+      } // si se está evaluando, sigue en segundo plano y se guarda en Tus últimos intentos
       route(); break; }
     case 'gr-pausa': { const g = grab; if (!g?.rec) break; if (g.rec.state === 'recording') { g.rec.pause(); g.pausaDesde = Date.now(); g.estado2 = 'pausa'; } else if (g.rec.state === 'paused') { g.t0 += Date.now() - g.pausaDesde; g.rec.resume(); g.estado2 = ''; } route(); break; }
     case 'gr-eval': { const gid = location.hash.split('/')[2]; const ref = TEMAS.get(gid); if (ref && grabs[gid]) evaluarGrabacion(ref.tema, grabs[gid]); break; }
