@@ -8,7 +8,7 @@ import * as player from './player.js';
 import * as sync from './sync.js';
 import { DIAGRAMS, renderDiagram } from './diagrams.js';
 
-export const VERSION = '0.8.5';
+export const VERSION = '0.8.6';
 const $ = (sel, el = document) => el.querySelector(sel);
 const view = $('#view');
 
@@ -2535,16 +2535,33 @@ async function aWav16k(blob) {
 }
 
 async function grabarInicio(id, video) {
+  if (grab && ['grabando', 'pie', 'preparando'].includes(grab.estado)) grabarFin();
+  const t = TEMAS.get(id)?.tema;
+  if (grabs[id]?.url) URL.revokeObjectURL(grabs[id].url);
+  const g = grab = grabs[id] = { id, chunks: [], seg: 0, video, estado: 'preparando', t0: Date.now() };
+  // El pie se lee primero, dentro del toque, porque iOS solo deja hablar si sale directo de un toque.
+  if (t?.pie && sessionStorage.getItem('gr-pie') !== '0' && window.speechSynthesis) {
+    audioSesion('playback');
+    const u = new SpeechSynthesisUtterance(t.pie.texto.replace(/^\.\.\./, ''));
+    u.lang = 'es-AR'; u.rate = 1; u.volume = 1;
+    const vs = speechSynthesis.getVoices();
+    const v = vs.find((x) => /^es[-_]AR/i.test(x.lang)) || vs.find((x) => /^es/i.test(x.lang));
+    if (v) u.voice = v;
+    if (speechSynthesis.speaking || speechSynthesis.pending) speechSynthesis.cancel();
+    speechSynthesis.speak(u);
+    g.estado = 'pie'; route();
+    await new Promise((ok) => { u.onend = ok; u.onerror = ok; setTimeout(ok, (t.pie.texto.split(' ').length / 2.3 + 3) * 1000); });
+    if (grab !== g) return; // canceló mientras sonaba el pie
+    await new Promise((ok) => setTimeout(ok, 250));
+  }
   try {
-    if (grab && ['grabando', 'pie', 'preparando'].includes(grab.estado)) grabarFin();
     audioSesion('play-and-record');
     const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true }, video: video ? { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } } : false });
+    if (grab !== g) { stream.getTracks().forEach((x) => x.stop()); audioSesion('auto'); return; }
     const tipos = video ? ['video/mp4', 'video/webm;codecs=vp8,opus', 'video/webm'] : ['audio/mp4', 'audio/webm;codecs=opus', 'audio/webm'];
     const mime = tipos.find((x) => window.MediaRecorder && MediaRecorder.isTypeSupported(x)) || '';
     const rec = new MediaRecorder(stream, { ...(mime ? { mimeType: mime } : {}), ...(video ? { videoBitsPerSecond: 600000 } : {}), audioBitsPerSecond: 64000 });
-    if (grabs[id]?.url) URL.revokeObjectURL(grabs[id].url);
-    grab = grabs[id] = { id, rec, chunks: [], stream, t0: Date.now(), seg: 0, mime: rec.mimeType || mime, video, estado: 'preparando' };
-    const g = grab;
+    Object.assign(g, { rec, stream, mime: rec.mimeType || mime });
     rec.ondataavailable = (e) => e.data.size && g.chunks.push(e.data);
     rec.onstop = () => {
       g.stream.getTracks().forEach((x) => x.stop());
@@ -2555,33 +2572,25 @@ async function grabarInicio(id, video) {
       if (grab === g) grab = null;
       if (location.hash === `#/grabar/${id}`) route();
     };
-    const arrancar = () => {
-      if (grab !== g || g.estado === 'listo') return;
-      g.estado = 'grabando'; g.t0 = Date.now(); rec.start(1000);
-      g.timer = setInterval(() => { g.seg = (Date.now() - g.t0) / 1000; const o = $('#gr-reloj'); if (o) o.textContent = fmtSeg(g.seg); }, 250);
-      route();
-      if (video) { const v = $('#gr-vivo'); if (v) { v.srcObject = stream; v.play().catch(() => {}); } }
-    };
-    const t = TEMAS.get(id)?.tema;
-    if (t?.pie && sessionStorage.getItem('gr-pie') !== '0' && window.speechSynthesis) {
-      g.estado = 'pie'; route();
-      const u = new SpeechSynthesisUtterance(t.pie.texto.replace(/^\.\.\./, ''));
-      u.lang = 'es-AR'; u.rate = 1;
-      const v = speechSynthesis.getVoices().find((x) => /^es[-_]AR/i.test(x.lang)) || speechSynthesis.getVoices().find((x) => /^es/i.test(x.lang));
-      if (v) u.voice = v;
-      let hecho = false; const fin = () => { if (!hecho) { hecho = true; setTimeout(arrancar, 300); } };
-      u.onend = fin; u.onerror = fin;
-      setTimeout(fin, (t.pie.texto.split(' ').length / 2.3 + 3) * 1000);
-      speechSynthesis.cancel(); speechSynthesis.speak(u);
-      return;
-    }
-    arrancar();
-  } catch (e) { audioSesion('auto'); toast(e.name === 'NotAllowedError' ? 'Permití el micrófono (y la cámara) para grabar.' : 'No pude empezar a grabar: ' + e.message); }
+    g.estado = 'grabando'; g.t0 = Date.now(); rec.start(1000);
+    g.timer = setInterval(() => { g.seg = (Date.now() - g.t0) / 1000; const o = $('#gr-reloj'); if (o) o.textContent = fmtSeg(g.seg); }, 250);
+    route();
+    if (video) { const vv = $('#gr-vivo'); if (vv) { vv.srcObject = stream; vv.play().catch(() => {}); } }
+  } catch (e) {
+    audioSesion('auto'); if (grab === g) grab = null; delete grabs[id];
+    if (location.hash === `#/grabar/${id}`) route();
+    toast(e.name === 'NotAllowedError' ? 'Permití el micrófono (y la cámara) para grabar.' : 'No pude empezar a grabar: ' + e.message);
+  }
 }
 function grabarFin() {
-  if (!grab?.rec) return;
-  if (grab.rec.state !== 'inactive') { grab.seg = (Date.now() - grab.t0) / 1000; grab.rec.stop(); }
-  else if (grab.estado === 'pie' || grab.estado === 'preparando') { try { speechSynthesis.cancel(); } catch (e) {} grab.stream.getTracks().forEach((x) => x.stop()); audioSesion('auto'); delete grabs[grab.id]; grab = null; if (location.hash.startsWith('#/grabar/')) route(); }
+  if (!grab) return;
+  if (grab.rec && grab.rec.state !== 'inactive') { grab.seg = (Date.now() - grab.t0) / 1000; grab.rec.stop(); return; }
+  if (grab.estado === 'pie' || grab.estado === 'preparando') {
+    try { speechSynthesis.cancel(); } catch (e) {}
+    if (grab.stream) grab.stream.getTracks().forEach((x) => x.stop());
+    audioSesion('auto'); delete grabs[grab.id]; grab = null;
+    if (location.hash.startsWith('#/grabar/')) route();
+  }
 }
 
 async function evaluarGrabacion(t, g) {
