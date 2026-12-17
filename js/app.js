@@ -8,7 +8,7 @@ import * as player from './player.js';
 import * as sync from './sync.js';
 import { DIAGRAMS, renderDiagram } from './diagrams.js';
 
-export const VERSION = '0.8.1';
+export const VERSION = '0.8.3';
 const $ = (sel, el = document) => el.querySelector(sel);
 const view = $('#view');
 
@@ -260,6 +260,7 @@ async function route() {
   const hash = location.hash.replace(/^#\/?/, '') || 'hoy';
   const [name, ...rest] = hash.split('/');
   if (cleanup) { try { cleanup(); } catch (e) {} cleanup = null; }
+  if (grab && grab.estado === 'grabando' && !location.hash.startsWith(`#/grabar/${grab.id}`)) grabarFin();
   top = { kicker: '', title: '', back: null };
   let fn = ROUTES[name] || ROUTES.hoy;
   if (!materiaActual() && !['mas', 'materias', 'materia', 'ajustes', 'tema', 'buscar', 'proponer', 'importar'].includes(name)) fn = ROUTES.sinMaterias;
@@ -669,7 +670,7 @@ ROUTES.tema = (id) => {
       ${it.oral.length ? `<a class="btn ghost sm" href="#/oral/tema/${id}">Oral</a>` : ''}
       ${it.tarjetas.length ? `<a class="btn ghost sm" href="#/repaso/tema/${id}">Tarjetas</a>` : ''}
       ${t.tipo === 'guion' ? `<a class="btn sm" href="#/ensayo/${id}">${I.clock} Ensayar con cronómetro</a>` : ''}
-      ${t.memo ? `<a class="btn sm" href="#/memo/${id}">Memorizar</a>` : ''}
+      ${t.memo ? `<a class="btn sm" href="#/memo/${id}">Memorizar</a>${/dimensi/i.test(t.nombre) ? '' : `<a class="btn sm" href="#/grabar/${id}">${I.mic} Grabar de memoria</a>`}` : ''}
     </div>
     ${state.audios[id] ? `<div class="row small muted" style="gap:8px">${I.head.replace('width="22" height="22"', 'width="16" height="16"')}<span class="grow">Audio con voz natural descargado · ${Math.max(1, Math.round((state.audios[id].dur || 0) / 60))} min</span><button class="btn ghost sm" style="height:32px;font-size:12px" data-act="share-audio" data-id="${id}">Guardar en Archivos</button></div>` : ''}
     ${panelPregunta(id)}
@@ -2348,7 +2349,7 @@ function cardMiParte(m) {
   if (u) {
     const total = u.temas.find((t) => t.tipo === 'guion');
     return `<section class="card col" style="gap:8px"><b>Tu parte: ${esc(u.parte)}</b><span class="small muted" style="line-height:1.5">${u.temas.filter((t) => t.memo).length} intervenciones${total?.minutos ? `, unos ${total.minutos} min hablando` : ''}. Memorizalas con el pie de quien habla antes y ensayá con cronómetro.</span>
-      <div class="btnrow">${total ? `<a class="btn sm" href="#/tema/${total.id}">Ver mi parte</a><a class="btn ghost sm" href="#/memo/${u.temas.find((t) => t.memo)?.id || total.id}">Memorizar</a>` : ''}<a class="btn ghost sm" href="#/miparte">Cambiar</a></div></section>`;
+      <div class="btnrow">${total ? `<a class="btn sm" href="#/tema/${total.id}">Ver mi parte</a><a class="btn ghost sm" href="#/memo/${u.temas.find((t) => t.memo)?.id || total.id}">Memorizar</a><a class="btn ghost sm" href="#/grabar/${u.temas.find((t) => t.memo && !/dimensi/i.test(t.nombre))?.id || total.id}">Grabar de memoria</a>` : ''}<a class="btn ghost sm" href="#/miparte">Cambiar</a></div></section>`;
   }
   return `<a class="card row" href="#/miparte"><span class="playbtn">${I.mic}</span><span class="col grow" style="gap:2px"><b>¿La exponen en grupo? Cargá tu parte</b><span class="small muted">Subí el PDF con lo que dice cada uno y elegí quién sos</span></span></a>`;
 }
@@ -2490,6 +2491,173 @@ async function armarMiParte(persona) {
     .then((r) => { const x = state.extraItems[`${uid}-t0`] = state.extraItems[`${uid}-t0`] || { tarjetas: [], quiz: [], oral: [] }; (r.oral || []).forEach((o, i) => x.oral.push({ q: o.q, guia: o.guia || [], id: `${uid}-t0:trib${i}` })); save('extraItems'); if (location.hash === `#/tema/${uid}-t0`) route(); }).catch(() => {});
 }
 
+
+// ---------- Grabar tu parte de memoria y evaluarla ----------
+// Graba (audio o video), mide el tiempo, compara palabra por palabra con el guion y pide a Gemini
+// transcripción, pronunciación y expresión.
+let grab = null; // { id, rec, chunks, stream, t0, seg, blob, url, mime, video, estado, res, error, timer }
+const normPal = (w) => w.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9ñ%]/g, '');
+const palabrasDe = (x) => String(x).replace(/\[[^\]]*\]/g, ' ').replace(/\//g, ' ').match(/\S+/g) || [];
+function compararGuion(guion, dicho) {
+  const g = palabrasDe(guion), d = palabrasDe(dicho);
+  const gn = g.map(normPal), dn = d.map(normPal);
+  const n = g.length, m = d.length;
+  const L = Array.from({ length: n + 1 }, () => new Uint16Array(m + 1));
+  for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) L[i][j] = gn[i] && gn[i] === dn[j] ? L[i + 1][j + 1] + 1 : Math.max(L[i + 1][j], L[i][j + 1]);
+  const marcas = []; const extra = []; let i = 0, j = 0;
+  while (i < n && j < m) {
+    if (gn[i] && gn[i] === dn[j]) { marcas.push([g[i], 'ok']); i++; j++; }
+    else if (L[i + 1][j] >= L[i][j + 1]) { marcas.push([g[i], 'falta']); i++; }
+    else { if (dn[j]) extra.push(d[j]); marcas.push([d[j], 'extra']); j++; }
+  }
+  while (i < n) marcas.push([g[i++], 'falta']);
+  while (j < m) { if (dn[j]) extra.push(d[j]); marcas.push([d[j++], 'extra']); }
+  const total = gn.filter(Boolean).length || 1;
+  return { pct: Math.round((L[0][0] / total) * 100), marcas, extra, faltan: marcas.filter((x) => x[1] === 'falta').length };
+}
+const PPM_GRUPO = 145; // ritmo del guion completo: unas 2.900 palabras en 20 minutos
+function objetivoSeg(t) { return Math.round((palabrasDe(guionDe(t)).length / PPM_GRUPO) * 60); }
+function guionDe(t) { return (t.bloques[0] || {}).md || ''; }
+const fmtSeg = (x) => `${Math.floor(x / 60)}:${String(Math.round(x % 60)).padStart(2, '0')}`;
+
+async function aWav16k(blob) {
+  const ac = new (window.AudioContext || window.webkitAudioContext)();
+  const ab = _ab || await blob.arrayBuffer();
+  const buf = await new Promise((ok, mal) => { const p = ac.decodeAudioData(ab, ok, mal); if (p && p.then) p.then(ok, mal); });
+  const off = new OfflineAudioContext(1, Math.ceil(buf.duration * 16000), 16000);
+  const src = off.createBufferSource(); src.buffer = buf; src.connect(off.destination); src.start();
+  const r = await off.startRendering(); try { ac.close(); } catch (e) {}
+  const f = r.getChannelData(0); const pcm = new Int16Array(f.length);
+  for (let k = 0; k < f.length; k++) pcm[k] = Math.max(-1, Math.min(1, f[k])) * 0x7fff;
+  return G.makeWav([new Uint8Array(pcm.buffer)], 16000);
+}
+let _ab = null;
+
+async function grabarInicio(id, video) {
+  try {
+    try { if (navigator.audioSession) navigator.audioSession.type = 'play-and-record'; } catch (e) {}
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true }, video: video ? { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } } : false });
+    const tipos = video ? ['video/mp4', 'video/webm;codecs=vp8,opus', 'video/webm'] : ['audio/mp4', 'audio/webm;codecs=opus', 'audio/webm'];
+    const mime = tipos.find((x) => window.MediaRecorder && MediaRecorder.isTypeSupported(x)) || '';
+    const rec = new MediaRecorder(stream, { ...(mime ? { mimeType: mime } : {}), ...(video ? { videoBitsPerSecond: 600000 } : {}), audioBitsPerSecond: 64000 });
+    if (grab?.url) URL.revokeObjectURL(grab.url);
+    grab = { id, rec, chunks: [], stream, t0: Date.now(), seg: 0, mime: rec.mimeType || mime, video, estado: 'grabando' };
+    rec.ondataavailable = (e) => e.data.size && grab.chunks.push(e.data);
+    rec.onstop = () => {
+      grab.stream.getTracks().forEach((x) => x.stop());
+      grab.blob = new Blob(grab.chunks, { type: grab.mime || (video ? 'video/mp4' : 'audio/mp4') });
+      grab.url = URL.createObjectURL(grab.blob);
+      grab.estado = 'listo'; clearInterval(grab.timer);
+      if (location.hash === `#/grabar/${id}`) route();
+    };
+    rec.start(1000);
+    grab.timer = setInterval(() => { grab.seg = (Date.now() - grab.t0) / 1000; const o = $('#gr-reloj'); if (o) o.textContent = fmtSeg(grab.seg); }, 250);
+    route();
+    if (video) { const v = $('#gr-vivo'); if (v) { v.srcObject = stream; v.play().catch(() => {}); } }
+  } catch (e) { toast(e.name === 'NotAllowedError' ? 'Permití el micrófono (y la cámara) para grabar.' : 'No pude empezar a grabar: ' + e.message); }
+}
+function grabarFin() { if (grab?.rec && grab.rec.state !== 'inactive') { grab.seg = (Date.now() - grab.t0) / 1000; grab.rec.stop(); } }
+
+async function evaluarGrabacion(t) {
+  if (!hayIA()) { grab.error = 'Para evaluar hace falta la clave de Gemini (Más, Ajustes). El tiempo ya lo tenés.'; route(); return; }
+  grab.estado = 'evaluando'; grab.error = ''; route();
+  try {
+    let part;
+    if (grab.video) {
+      const mime = (grab.mime || 'video/mp4').split(';')[0];
+      part = grab.blob.size < 15 * 1024 * 1024 ? { inline_data: { mime_type: mime, data: await G.fileToBase64(grab.blob) } }
+        : await G.uploadFile(state.settings, new File([grab.blob], 'ensayo.' + (mime.includes('webm') ? 'webm' : 'mp4'), { type: mime })).then((f) => ({ file_data: { mime_type: f.mimeType, file_uri: f.uri } }));
+    } else {
+      _ab = await grab.blob.arrayBuffer();
+      const wav = await aWav16k(grab.blob);
+      part = { inline_data: { mime_type: 'audio/wav', data: await G.fileToBase64(wav) } };
+    }
+    const guion = guionDe(t);
+    const r = await G.generate(state.settings, { json: true, temperature: 0.2, onWait: (sec) => { const o = $('#gr-est'); if (o) o.textContent = `Límite gratuito: sigo en ${sec} s...`; }, parts: [part, { text: `Es un ensayo de una defensa oral de tesis en español rioplatense. La persona dice de memoria este fragmento de su guion:
+"""${guion}"""
+1. Transcribí EXACTAMENTE lo que dice en la grabación, palabra por palabra, incluidas muletillas, repeticiones y errores. No corrijas hacia el guion. Si dice un número o una norma igual que en el guion, escribilo con el mismo formato que el guion (por ejemplo 1330/2004).
+2. Evaluá la pronunciación y la claridad: qué palabras o siglas se entienden mal (por ejemplo CTIT, números de normas), si se come finales, si habla muy rápido o muy bajo.
+3. Evaluá la expresión oral: entonación, pausas, seguridad, muletillas y ritmo.${grab.video ? '\n4. Como hay video, evaluá también lenguaje corporal: mirada, gestos, postura y expresión de la cara.' : ''}
+Sé concreto y honesto, sin exagerar elogios. Devolvé SOLO JSON:
+{"transcripcion": "...", "claridad": "buena|aceptable|mejorable", "pronunciacion": "dos o tres oraciones", "palabras_dificiles": ["..."], "muletillas": ["..."], "expresion": "dos o tres oraciones"${grab.video ? ', "cuerpo": "dos o tres oraciones"' : ''}, "consejo": "el cambio más importante para el próximo intento, en una oración", "ejercicios": [{"titulo": "nombre corto", "como": "cómo hacerlo paso a paso, en dos o tres oraciones, apuntado a lo que falló en ESTA grabación (frases que olvidó o cambió, palabras que pronunció mal, ritmo, muletillas)"}]}
+Incluí de 2 a 4 ejercicios, solo sobre lo que necesita mejorar.` }] });
+    const cmp = compararGuion(guion, r.transcripcion || '');
+    grab.res = { ...r, cmp };
+    const h = state.settings.ensayosVoz || {}; (h[t.id] = h[t.id] || []).push({ f: Date.now(), seg: Math.round(grab.seg), pct: cmp.pct }); h[t.id] = h[t.id].slice(-10);
+    state.settings.ensayosVoz = h; save('settings');
+    grab.estado = 'evaluado';
+  } catch (e) { grab.estado = 'listo'; grab.error = e.message || String(e); }
+  if (location.hash === `#/grabar/${t.id}`) route();
+}
+
+// Ejercicios: los de la IA según la grabación, más los fijos según los números.
+function ejerciciosHTML(t, g, r) {
+  const c = r.cmp, obj = objetivoSeg(t), out = [];
+  if (c.pct < 85) {
+    const faltas = []; let cur = [];
+    c.marcas.forEach(([w, k]) => { if (k === 'falta') cur.push(w); else if (cur.length) { faltas.push(cur.join(' ')); cur = []; } });
+    if (cur.length) faltas.push(cur.join(' '));
+    const top3 = faltas.sort((a, b) => b.length - a.length).slice(0, 3);
+    out.push({ titulo: 'Memorizar por niveles lo que se te escapó', como: `Abrí Memorizar, leé dos veces en voz alta y subí de nivel hasta "todo tapado". Prestá atención a: ${top3.map((x) => { const w = x.split(' '); return `"${w.slice(0, 8).join(' ')}${w.length > 8 ? '...' : ''}"`; }).join(', ')}.`, link: `#/memo/${t.id}`, btn: 'Ir a Memorizar' });
+  }
+  if (g.seg > obj * 1.15) out.push({ titulo: 'Ajustar el tiempo', como: `Te llevó ${fmtSeg(g.seg)} y el objetivo es ${fmtSeg(obj)}. Leé el texto en voz alta con el cronómetro hasta que te salga en ${fmtSeg(obj)} sin apurar las cifras ni las normas, y volvé a grabar.` });
+  else if (g.seg < obj * 0.85) out.push({ titulo: 'Bajar la velocidad', como: `Terminaste en ${fmtSeg(g.seg)} y el objetivo es ${fmtSeg(obj)}. Repetilo haciendo una pausa de un segundo al final de cada oración y después de cada número o norma.` });
+  if ((t.tarjetas || []).length) out.push({ titulo: 'Tarjetas oración por oración', como: 'Con cada tarjeta, decí en voz alta la oración que sigue antes de darla vuelta. Sirve para encadenar las frases sin trabarte.', link: `#/repaso/tema/${t.id}`, btn: 'Ir a las tarjetas' });
+  const ia = (r.ejercicios || []).filter((x) => x && x.titulo);
+  if (!ia.length && !out.length) return '';
+  return `<section class="card col" style="gap:10px"><b>Ejercicios para mejorar</b>
+    ${[...ia, ...out].map((x) => `<div class="col" style="gap:4px"><span style="font-weight:600">${esc(x.titulo)}</span><span class="small" style="line-height:1.5">${esc(x.como || '')}</span>${x.link ? `<a class="btn ghost sm" href="${x.link}" style="align-self:flex-start">${x.btn}</a>` : ''}</div>`).join('')}</section>`;
+}
+
+ROUTES.grabar = (id) => {
+  const ref = TEMAS.get(id);
+  if (!ref) { view.innerHTML = '<div class="empty">No encontré esa parte.</div>'; return; }
+  const t = ref.tema;
+  const lista = ref.unidad.temas.filter((x) => x.memo && !/dimensi/i.test(x.nombre));
+  const k = lista.indexOf(t);
+  top = { kicker: `Grabar de memoria · ${k + 1} de ${lista.length}`, title: t.nombre.replace(/^\d+\.\s*/, ''), back: `#/tema/${id}` };
+  if (grab && grab.id !== id && grab.estado !== 'grabando') { if (grab.url) URL.revokeObjectURL(grab.url); grab = null; }
+  const obj = objetivoSeg(t);
+  const g = grab && grab.id === id ? grab : null;
+  const hist = ((state.settings.ensayosVoz || {})[id] || []).slice(-5);
+  const camOn = sessionStorage.getItem('gr-cam') === '1';
+  let html = `${t.pie ? `<section class="card col" style="gap:4px;background:var(--bg)"><span class="small muted">Antes habla ${esc(t.pie.persona)}</span><span style="line-height:1.5;font-style:italic">"${esc(t.pie.texto)}"</span></section>` : ''}
+    <span class="small muted">Objetivo: unos ${fmtSeg(obj)}, al ritmo del guion del grupo (${PPM_GRUPO} palabras por minuto). Decilo de memoria, sin mirar el texto.</span>`;
+  if (!g || g.estado === 'grabando') {
+    const rec = g && g.estado === 'grabando';
+    html += `${rec && g.video ? '<video id="gr-vivo" muted playsinline style="width:100%;border-radius:12px;background:#000;transform:scaleX(-1)"></video>' : ''}
+      <div class="col" style="align-items:center;gap:12px;padding:18px 0"><span id="gr-reloj" style="font:600 44px/1 'Space Grotesk',sans-serif">${fmtSeg(rec ? g.seg : 0)}</span>
+      ${rec ? '<button class="btn block" data-act="gr-stop" style="background:#9A1B1B">Terminar</button>' : `<button class="btn block" data-act="gr-start">${I.mic} Empezar a grabar</button>
+      <label class="check" style="border:none;padding:0"><input type="checkbox" data-act="gr-cam" ${camOn ? 'checked' : ''}><span>Con cámara, para evaluar postura y gestos</span></label>`}</div>`;
+  } else {
+    const dif = g.seg - obj; const ppm = g.res ? Math.round(palabrasDe(g.res.transcripcion || '').length / Math.max(1, g.seg) * 60) : 0;
+    const tiempo = Math.abs(dif) <= Math.max(5, obj * 0.15) ? ['ok', 'Bien de tiempo'] : dif > 0 ? ['warn', `Te pasaste ${Math.round(dif)} s`] : ['warn', `Te sobraron ${Math.round(-dif)} s`];
+    html += `<section class="card col" style="gap:8px"><div class="row" style="gap:8px;flex-wrap:wrap"><b style="font-size:20px">${fmtSeg(g.seg)}</b><span class="chip ${tiempo[0]}">${tiempo[1]}</span></div>
+      <span class="small muted">Objetivo ${fmtSeg(obj)}.${ppm ? ` Tu ritmo: ${ppm} palabras por minuto (el guion del grupo va a ${PPM_GRUPO}).` : ''}</span>
+      ${g.video ? `<video src="${g.url}" controls playsinline style="width:100%;border-radius:12px;background:#000"></video>` : `<audio src="${g.url}" controls style="width:100%"></audio>`}</section>`;
+    if (g.estado === 'evaluando') html += `<div class="card row small"><span class="spinner"></span><span id="gr-est">Escuchando tu grabación y comparándola con el guion...</span></div>`;
+    else if (g.estado === 'evaluado') {
+      const r = g.res, c = r.cmp;
+      html += `<section class="card col" style="gap:8px"><div class="row" style="gap:8px"><b style="font-size:20px">${c.pct}%</b><span class="small muted">del guion dicho tal cual · ${c.faltan} palabras faltaron o cambiaron${c.extra.length ? ` · ${c.extra.length} agregadas` : ''}</span></div>
+        <div class="small muted">Tachado: lo que faltó o cambiaste. Resaltado: lo que agregaste.</div>
+        <div class="gr-dif" style="line-height:1.75;font-size:15px">${c.marcas.map(([w, k]) => k === 'ok' ? esc(w) : k === 'falta' ? `<s class="gr-falta">${esc(w)}</s>` : `<mark class="gr-extra">${esc(w)}</mark>`).join(' ')}</div></section>
+        <section class="card col" style="gap:6px"><b>Pronunciación y claridad: ${esc(r.claridad || '')}</b><span style="line-height:1.5">${esc(r.pronunciacion || '')}</span>${(r.palabras_dificiles || []).length ? `<span class="small muted">Se entienden menos: ${r.palabras_dificiles.map(esc).join(', ')}</span>` : ''}</section>
+        <section class="card col" style="gap:6px"><b>Expresión</b><span style="line-height:1.5">${esc(r.expresion || '')}</span>${(r.muletillas || []).length ? `<span class="small muted">Muletillas: ${r.muletillas.map(esc).join(', ')}</span>` : ''}</section>
+        ${r.cuerpo ? `<section class="card col" style="gap:6px"><b>Postura y gestos</b><span style="line-height:1.5">${esc(r.cuerpo)}</span></section>` : ''}
+        ${r.consejo ? `<section class="card col" style="gap:6px;border-color:var(--accent)"><b>Para el próximo intento</b><span style="line-height:1.5">${esc(r.consejo)}</span></section>` : ''}
+        ${ejerciciosHTML(t, g, r)}
+        <details class="card" style="padding:4px 16px"><summary style="cursor:pointer;padding:10px 0;font-weight:500">Lo que entendió que dijiste</summary><p class="small" style="line-height:1.6">${esc(r.transcripcion || '')}</p></details>`;
+    } else html += `<button class="btn block" data-act="gr-eval">${I.sparkle} Evaluar: palabras, pronunciación y expresión</button>`;
+    if (g.error) html += `<div class="card small" style="color:#9A1B1B">${esc(g.error)}</div>`;
+    html += `<div class="btnrow"><button class="btn ghost sm" data-act="gr-otra">Grabar de nuevo</button>${k < lista.length - 1 ? `<a class="btn sm" href="#/grabar/${lista[k + 1].id}">Siguiente intervención</a>` : ''}</div>`;
+  }
+  if (hist.length) html += `<section class="card col" style="gap:4px"><span class="small muted">Tus últimos intentos</span>${hist.map((h) => `<span class="small">${new Date(h.f).toLocaleDateString('es-AR', { day: 'numeric', month: 'numeric' })} · ${fmtSeg(h.seg)} · ${h.pct}% exacto</span>`).join('')}</section>`;
+  html += `<div class="btnrow">${k > 0 ? `<a class="btn ghost sm" href="#/grabar/${lista[k - 1].id}">Anterior</a>` : ''}<a class="btn ghost sm" href="#/memo/${id}">Repasar el texto</a></div>
+    <p class="small muted" style="line-height:1.5">El porcentaje sale de comparar lo que transcribe Gemini con tu guion, así que si entiende mal una palabra cuenta como error. La pronunciación y la expresión son una opinión de la IA: tomalas como guía.</p>`;
+  view.innerHTML = html;
+  if (g && g.estado === 'grabando' && g.video) { const v = $('#gr-vivo'); if (v) { v.srcObject = g.stream; v.play().catch(() => {}); } }
+};
+
 // Memorizar: el texto se va ocultando por niveles; tocás una palabra tapada para verla.
 const NIVELES_MEMO = ['Texto completo', 'Una de cada tres palabras tapada', 'Dos de cada tres tapadas', 'Solo la primera letra', 'Todo tapado'];
 ROUTES.memo = (id) => {
@@ -2517,7 +2685,8 @@ ROUTES.memo = (id) => {
     <article class="card prose memo" style="font-size:17px;line-height:1.7">${html}</article>
     ${t.sigue ? `<span class="small muted">Después sigue ${esc(t.sigue)}.</span>` : ''}
     <div class="btnrow">${k > 0 ? `<a class="btn ghost sm" href="#/memo/${lista[k - 1].id}">Anterior</a>` : ''}${nivel < 4 ? `<button class="btn sm" data-act="memo-nivel" data-v="${nivel + 1}">Tapar más</button>` : ''}${k < lista.length - 1 ? `<a class="btn ${nivel === 4 ? '' : 'ghost'} sm" href="#/memo/${lista[k + 1].id}">Siguiente intervención</a>` : ''}</div>
-    ${(t.tarjetas || []).length ? `<a class="btn ghost block" href="#/repaso/tema/${id}">Tarjetas de esta intervención</a>` : ''}`;
+    ${(t.tarjetas || []).length ? `<a class="btn ghost block" href="#/repaso/tema/${id}">Tarjetas de esta intervención</a>` : ''}
+    ${/dimensi/i.test(t.nombre) ? '' : `<a class="btn ghost block" href="#/grabar/${id}">${I.mic} Grabar de memoria y evaluar</a>`}`;
 };
 
 // ---------- Defensa de tesis ----------
@@ -2731,6 +2900,10 @@ document.addEventListener('click', async (ev) => {
     case 'parte-leer': await leerParte(); break;
     case 'parte-reset': parteJob = null; route(); break;
     case 'parte-yo': try { await armarMiParte(el.dataset.p); } catch (e) { toast(e.message); } break;
+    case 'gr-start': await grabarInicio(location.hash.split('/')[2], sessionStorage.getItem('gr-cam') === '1'); break;
+    case 'gr-stop': grabarFin(); break;
+    case 'gr-otra': if (grab?.url) URL.revokeObjectURL(grab.url); grab = null; route(); break;
+    case 'gr-eval': { const ref = TEMAS.get(location.hash.split('/')[2]); if (ref && grab) await evaluarGrabacion(ref.tema); break; }
     case 'memo-nivel': sessionStorage.setItem('memo-nivel', el.dataset.v); { const y = window.scrollY; route(); window.scrollTo(0, y); } break;
     case 'memo-w': el.textContent = el.dataset.w; el.classList.remove('tapada'); el.classList.add('vista'); break;
     case 'imp-link': { const mm = ($('#imp-link')?.value || '').match(/importar\/([\w-]+)\/([\w-]+)/); if (!mm) { toast('Pegá el enlace completo.'); break; } location.hash = `#/importar/${mm[1]}/${mm[2]}`; break; }
@@ -2817,6 +2990,7 @@ document.addEventListener('change', async (ev) => {
     } catch (e) { toast(e.message || 'No pude leer el archivo.'); }
     return;
   }
+  if (el.dataset.act === 'gr-cam') { sessionStorage.setItem('gr-cam', el.checked ? '1' : '0'); return; }
   if (el.id === 'pa-file') { const f = el.files[0]; const o = $('#pa-fname'); if (o && f) o.textContent = f.name; return; }
   if (el.dataset.act === 'bq-todas') { busq.todas = el.checked; ROUTES.buscar(); return; }
   if (el.dataset.act === 'prop-otro' && prop?.propio) { prop.propio.otro[+el.dataset.i] = el.value.trim(); return; }

@@ -226,3 +226,6 @@ input[type=search]{width:100%;border:1px solid var(--line2);border-radius:12px;b
 
 .tapada{background:var(--line);color:var(--muted);border-radius:4px;cursor:pointer;letter-spacing:1px}
 .vista{background:#FFF1C2;border-radius:4px}
+
+.gr-falta{color:#9A1B1B;text-decoration-thickness:2px}
+.gr-extra{background:#FFE3A3;border-radius:3px;padding:0 2px}
