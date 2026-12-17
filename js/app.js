@@ -8,7 +8,7 @@ import * as player from './player.js';
 import * as sync from './sync.js';
 import { DIAGRAMS, renderDiagram } from './diagrams.js';
 
-export const VERSION = '0.8.8';
+export const VERSION = '0.8.9';
 const $ = (sel, el = document) => el.querySelector(sel);
 const view = $('#view');
 
@@ -2599,7 +2599,7 @@ async function grabarInicio(id, video, sinPie = false, reinicios = 0) {
       if (grab === g) grab = null;
       const cerrar = () => {
         if (g.vivo && g.vivo.trim().split(/\s+/).length >= 3) g.rapida = compararGuion(guionDe(t), g.vivo);
-        if (hayIA()) evaluarGrabacion(t, g); else if (location.hash === `#/grabar/${id}`) route();
+        if (hayIA() && sessionStorage.getItem('gr-auto') === '1') evaluarGrabacion(t, g); else if (location.hash === `#/grabar/${id}`) route();
       };
       if (g.sr) { try { g.sr.onend = null; g.sr.stop(); } catch (e) {} setTimeout(cerrar, 600); } else cerrar();
     };
@@ -2618,7 +2618,7 @@ async function grabarInicio(id, video, sinPie = false, reinicios = 0) {
         sr.start();
       } catch (e) { g.sr = null; }
     }
-    g.timer = setInterval(() => { g.seg = (Date.now() - g.t0) / 1000; const o = $('#gr-reloj'); if (o) o.textContent = fmtSeg(g.seg); }, 250);
+    g.timer = setInterval(() => { if (g.estado2 === 'pausa') return; g.seg = (Date.now() - g.t0) / 1000; const o = $('#gr-reloj'); if (o) o.textContent = fmtSeg(g.seg); }, 250);
     route();
     if (video) { const vv = $('#gr-vivo'); if (vv) { vv.srcObject = stream; vv.play().catch(() => {}); } }
   } catch (e) {
@@ -2633,11 +2633,13 @@ function grabarReiniciar() {
   g.descartar = true; clearInterval(g.timer);
   try { g.rec.stop(); } catch (e) {}
   grab = null; delete grabs[g.id];
-  grabarInicio(g.id, g.video, true, (g.reinicios || 0) + 1);
+  audioSesion('auto');
+  sessionStorage.setItem('gr-reinicios-' + g.id, String((g.reinicios || 0) + 1));
+  route(); toast('Descartado. Cuando quieras, empezá de nuevo.');
 }
 function grabarFin() {
   if (!grab) return;
-  if (grab.rec && grab.rec.state !== 'inactive') { grab.seg = (Date.now() - grab.t0) / 1000; grab.rec.stop(); return; }
+  if (grab.rec && grab.rec.state !== 'inactive') { if (grab.rec.state === 'paused') grab.t0 += Date.now() - grab.pausaDesde; grab.seg = (Date.now() - grab.t0) / 1000; grab.rec.stop(); return; }
   if (grab.estado === 'pie' || grab.estado === 'preparando') {
     try { speechSynthesis.cancel(); } catch (e) {}
     if (grab.stream) grab.stream.getTracks().forEach((x) => x.stop());
@@ -2656,7 +2658,7 @@ function modelosLivianos() {
 async function evaluarGrabacion(t, g) {
   if (!hayIA()) { g.error = 'Para evaluar hace falta la clave de Gemini (Más, Ajustes). El tiempo ya lo tenés.'; if (location.hash === `#/grabar/${t.id}`) route(); return; }
   g.estado = 'evaluando'; g.error = ''; g.res = null; g.f = Date.now(); if (location.hash === `#/grabar/${t.id}`) route();
-  const aca = () => location.hash === `#/grabar/${t.id}`;
+  const aca = () => location.hash === `#/grabar/${t.id}` && grabs[t.id] === g;
   const nom = t.nombre.replace(/^\d+\.\s*/, '');
   const onWait = (sec) => { const o = $('#gr-est'); if (o) o.textContent = `Límite gratuito: sigo en ${sec} s...`; };
   try {
@@ -2711,7 +2713,7 @@ De 2 a 3 ejercicios.` }] })
     await guardarIntento(t, g);
   } catch (e) { g.estado = 'listo'; g.error = e.message || String(e); }
   if (aca()) route();
-  else toast(g.estado === 'evaluado' ? `Lista la evaluación de "${nom}"` : `No se pudo evaluar "${nom}"`);
+  else { toast(g.estado === 'evaluado' ? `Lista la evaluación de "${nom}": está en Tus últimos intentos` : `No se pudo evaluar "${nom}"`); if (location.hash === `#/grabar/${t.id}` && !grab) route(); }
 }
 
 // Ejercicios: los de la IA según la grabación, más los fijos según los números.
@@ -2761,7 +2763,7 @@ function resultadoHTML(t, g, obj) {
         ${r.consejo ? `<section class="card col" style="gap:6px;border-color:var(--accent)"><b>Para el próximo intento</b><span style="line-height:1.5">${esc(r.consejo)}</span></section>` : ''}
         ${g.estado === 'evaluado' && r.cmp ? ejerciciosHTML(t, g, r) : ''}
         <details class="card" style="padding:4px 16px"><summary style="cursor:pointer;padding:10px 0;font-weight:500">Lo que entendió que dijiste</summary><p class="small" style="line-height:1.6">${esc(r.transcripcion || '')}</p></details>`;
-    } else if (g.estado === 'listo') html += `<button class="btn block" data-act="gr-eval">${I.sparkle} Evaluar: palabras, pronunciación y expresión</button>`;
+    } else if (g.estado === 'listo') html += `<button class="btn block" data-act="gr-eval">${I.sparkle} Evaluar esta grabación</button><span class="small muted">Si no te convenció, tocá "Grabar de nuevo" y no se manda nada.</span>`;
     if (g.error) html += `<div class="card small" style="color:#9A1B1B">${esc(g.error)}</div>`;
   return html;
 }
@@ -2809,8 +2811,9 @@ ROUTES.grabar = (id) => {
     const rec = g && g.estado === 'grabando';
     html += `${rec && g.video ? '<video id="gr-vivo" muted playsinline style="width:100%;border-radius:12px;background:#000;transform:scaleX(-1)"></video>' : ''}
       <div class="col" style="align-items:center;gap:12px;padding:18px 0"><span id="gr-reloj" style="font:600 44px/1 'Space Grotesk',sans-serif">${fmtSeg(rec ? g.seg : 0)}</span>
-      ${rec ? `<button class="btn block" data-act="gr-stop" style="background:#9A1B1B">Terminar</button>${g.examen ? '<span class="small muted" style="text-align:center;line-height:1.5">Modo examen: si te trabás, seguí. Respirá, retomá desde la última idea que recuerdes o decilo con tus palabras.</span>' : `<button class="btn ghost sm" data-act="gr-reini">Me equivoqué: reiniciar</button>${g.reinicios ? `<span class="small muted">Reinicios en este intento: ${g.reinicios}</span>` : ''}`}` : otra ? `<span class="small muted">Hay otra grabación en curso.</span><a class="btn block" href="#/grabar/${otra.id}">Volver a esa grabación</a>` : `<button class="btn block" data-act="gr-start">${I.mic} Empezar a grabar</button>
+      ${rec ? `${g.estado2 === 'pausa' ? '<b style="color:var(--warn)">En pausa</b>' : ''}<button class="btn block" data-act="gr-stop" style="background:#9A1B1B">Terminar</button>${g.examen ? '' : `<button class="btn ghost sm" data-act="gr-pausa">${g.estado2 === 'pausa' ? 'Seguir grabando' : 'Pausar'}</button>`}${g.examen ? '<span class="small muted" style="text-align:center;line-height:1.5">Modo examen: si te trabás, seguí. Respirá, retomá desde la última idea que recuerdes o decilo con tus palabras.</span>' : `<button class="btn ghost sm" data-act="gr-reini">Me equivoqué: reiniciar</button>${g.reinicios ? `<span class="small muted">Reinicios en este intento: ${g.reinicios}</span>` : ''}`}` : otra ? `<span class="small muted">Hay otra grabación en curso.</span><a class="btn block" href="#/grabar/${otra.id}">Volver a esa grabación</a>` : `<button class="btn block" data-act="gr-start">${I.mic} Empezar a grabar</button>
       ${t.pie ? `<label class="check" style="border:none;padding:0"><input type="checkbox" data-act="gr-pie" ${sessionStorage.getItem('gr-pie') !== '0' ? 'checked' : ''}><span>Escuchar el pie de ${esc(t.pie.persona)} antes de empezar</span></label>` : ''}
+      <label class="check" style="border:none;padding:0"><input type="checkbox" data-act="gr-auto" ${sessionStorage.getItem('gr-auto') === '1' ? 'checked' : ''}><span>Evaluar automáticamente al terminar</span></label>
       <label class="check" style="border:none;padding:0"><input type="checkbox" data-act="gr-examen" ${sessionStorage.getItem('gr-examen') === '1' ? 'checked' : ''}><span>Modo examen: sin reiniciar, como en la defensa</span></label>
       <label class="check" style="border:none;padding:0"><input type="checkbox" data-act="gr-cam" ${camOn ? 'checked' : ''}><span>Con cámara, para evaluar postura y gestos</span></label>`}</div>`;
   } else {
@@ -3066,11 +3069,14 @@ document.addEventListener('click', async (ev) => {
     case 'parte-leer': await leerParte(); break;
     case 'parte-reset': parteJob = null; route(); break;
     case 'parte-yo': try { await armarMiParte(el.dataset.p); } catch (e) { toast(e.message); } break;
-    case 'gr-start': await grabarInicio(location.hash.split('/')[2], sessionStorage.getItem('gr-cam') === '1'); break;
+    case 'gr-start': { const gid = location.hash.split('/')[2]; const re = +(sessionStorage.getItem('gr-reinicios-' + gid) || 0); sessionStorage.removeItem('gr-reinicios-' + gid); await grabarInicio(gid, sessionStorage.getItem('gr-cam') === '1', false, re); break; }
     case 'gr-stop': grabarFin(); break;
     case 'gr-reini': grabarReiniciar(); break;
     case 'int-borrar': { await kv.del(el.dataset.k); const h = state.settings.ensayosVoz || {}; h[el.dataset.id] = (h[el.dataset.id] || []).filter((x) => String(x.f) !== el.dataset.f); save('settings'); toast('Intento borrado'); location.hash = `#/grabar/${el.dataset.id}`; break; }
-    case 'gr-otra': { const gid = location.hash.split('/')[2]; if (grabs[gid]?.url && grabs[gid].estado !== 'evaluando') { URL.revokeObjectURL(grabs[gid].url); delete grabs[gid]; } route(); break; }
+    case 'gr-otra': { const gid = location.hash.split('/')[2]; const og = grabs[gid];
+      if (og) { if (!['evaluando', 'parcial'].includes(og.estado) && og.url) URL.revokeObjectURL(og.url); delete grabs[gid]; } // si se está evaluando, sigue en segundo plano y se guarda en Tus últimos intentos
+      route(); break; }
+    case 'gr-pausa': { const g = grab; if (!g?.rec) break; if (g.rec.state === 'recording') { g.rec.pause(); g.pausaDesde = Date.now(); g.estado2 = 'pausa'; } else if (g.rec.state === 'paused') { g.t0 += Date.now() - g.pausaDesde; g.rec.resume(); g.estado2 = ''; } route(); break; }
     case 'gr-eval': { const gid = location.hash.split('/')[2]; const ref = TEMAS.get(gid); if (ref && grabs[gid]) evaluarGrabacion(ref.tema, grabs[gid]); break; }
     case 'memo-nivel': sessionStorage.setItem('memo-nivel', el.dataset.v); { const y = window.scrollY; route(); window.scrollTo(0, y); } break;
     case 'memo-w': el.textContent = el.dataset.w; el.classList.remove('tapada'); el.classList.add('vista'); break;
@@ -3158,6 +3164,7 @@ document.addEventListener('change', async (ev) => {
     } catch (e) { toast(e.message || 'No pude leer el archivo.'); }
     return;
   }
+  if (el.dataset.act === 'gr-auto') { sessionStorage.setItem('gr-auto', el.checked ? '1' : '0'); return; }
   if (el.dataset.act === 'gr-examen') { sessionStorage.setItem('gr-examen', el.checked ? '1' : '0'); return; }
   if (el.dataset.act === 'gr-pie') { sessionStorage.setItem('gr-pie', el.checked ? '1' : '0'); return; }
   if (el.dataset.act === 'gr-cam') { sessionStorage.setItem('gr-cam', el.checked ? '1' : '0'); return; }
