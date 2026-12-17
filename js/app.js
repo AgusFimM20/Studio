@@ -8,7 +8,7 @@ import * as player from './player.js';
 import * as sync from './sync.js';
 import { DIAGRAMS, renderDiagram } from './diagrams.js';
 
-export const VERSION = '0.8.9';
+export const VERSION = '0.9.0';
 const $ = (sel, el = document) => el.querySelector(sel);
 const view = $('#view');
 
@@ -261,6 +261,7 @@ async function route() {
   const [name, ...rest] = hash.split('/');
   if (cleanup) { try { cleanup(); } catch (e) {} cleanup = null; }
   if (grab && ['grabando', 'pie', 'preparando'].includes(grab.estado) && !location.hash.startsWith(`#/grabar/${grab.id}`)) grabarFin();
+  if (rapida && !location.hash.startsWith(`#/grabar/${rapida.id}`)) { const r = rapida; r.estado = 'fin'; clearInterval(r.timer); try { r.sr.abort(); } catch (e) {} rapida = null; }
   top = { kicker: '', title: '', back: null };
   let fn = ROUTES[name] || ROUTES.hoy;
   if (!materiaActual() && !['mas', 'materias', 'materia', 'ajustes', 'tema', 'buscar', 'proponer', 'importar'].includes(name)) fn = ROUTES.sinMaterias;
@@ -2741,7 +2742,8 @@ function resultadoHTML(t, g, obj) {
     const tiempo = Math.abs(dif) <= Math.max(5, obj * 0.15) ? ['ok', 'Bien de tiempo'] : dif > 0 ? ['warn', `Te pasaste ${Math.round(dif)} s`] : ['warn', `Te sobraron ${Math.round(-dif)} s`];
     html += `<section class="card col" style="gap:8px"><div class="row" style="gap:8px;flex-wrap:wrap"><b style="font-size:20px">${fmtSeg(g.seg)}</b><span class="chip ${tiempo[0]}">${tiempo[1]}</span></div>
       <span class="small muted">Objetivo ${fmtSeg(obj)}.${ppm ? ` Tu ritmo: ${ppm} palabras por minuto (el guion del grupo va a ${PPM_GRUPO}).` : ''}</span>
-      ${g.video ? `<video src="${g.url}" controls playsinline style="width:100%;border-radius:12px;background:#000"></video>` : `<audio src="${g.url}" controls style="width:100%"></audio>`}</section>`;
+      ${!g.url ? (g.rapida ? '<span class="small muted">Práctica rápida: sin audio guardado.</span>' : '') : g.video ? `<video src="${g.url}" controls playsinline style="width:100%;border-radius:12px;background:#000"></video>` : `<audio src="${g.url}" controls style="width:100%"></audio>`}</section>
+    ${g.rapida && g.res ? pausasHTML(g.res, g.seg) : ''}`;
     if (!g.res?.cmp && g.rapida) {
       const c = g.rapida;
       html += `<section class="card col" style="gap:8px"><div class="row" style="gap:8px"><b style="font-size:20px">${c.pct}%</b><span class="small muted">comparación rápida con el reconocimiento de voz del teléfono</span></div>
@@ -2762,6 +2764,7 @@ function resultadoHTML(t, g, obj) {
         ${r.cuerpo ? `<section class="card col" style="gap:6px"><b>Postura y gestos</b><span style="line-height:1.5">${esc(r.cuerpo)}</span></section>` : ''}
         ${r.consejo ? `<section class="card col" style="gap:6px;border-color:var(--accent)"><b>Para el próximo intento</b><span style="line-height:1.5">${esc(r.consejo)}</span></section>` : ''}
         ${g.estado === 'evaluado' && r.cmp ? ejerciciosHTML(t, g, r) : ''}
+        ${g.rapida && g.estado === 'evaluado' ? `<span class="small muted" style="line-height:1.5">El porcentaje compara lo que entendió el teléfono con tu guion: si el reconocimiento entendió mal una palabra, cuenta como error, y eso también te avisa dónde pronunciar más claro.</span>` : ''}
         <details class="card" style="padding:4px 16px"><summary style="cursor:pointer;padding:10px 0;font-weight:500">Lo que entendió que dijiste</summary><p class="small" style="line-height:1.6">${esc(r.transcripcion || '')}</p></details>`;
     } else if (g.estado === 'listo') html += `<button class="btn block" data-act="gr-eval">${I.sparkle} Evaluar esta grabación</button><span class="small muted">Si no te convenció, tocá "Grabar de nuevo" y no se manda nada.</span>`;
     if (g.error) html += `<div class="card small" style="color:#9A1B1B">${esc(g.error)}</div>`;
@@ -2774,7 +2777,7 @@ ROUTES.intento = async (id, f) => {
   top = { kicker: 'Intento guardado', title: ref ? ref.tema.nombre.replace(/^\d+\.\s*/, '') : 'Intento', back: `#/grabar/${id}` };
   const x = await kv.get(`ens:${id}:${f}`);
   if (!ref || !x) { view.innerHTML = '<div class="empty">No encontré ese intento. Solo se guardan los evaluados desde la versión 0.8.8, en este dispositivo.</div>'; return; }
-  const g = { ...x, estado: 'evaluado', url: x.blob ? URL.createObjectURL(x.blob) : '' };
+  const g = { ...x, estado: 'evaluado', url: x.blob ? URL.createObjectURL(x.blob) : '', rapida: !!x.rapida };
   view.innerHTML = `<span class="small muted">${new Date(x.f).toLocaleString('es-AR', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' })}</span>${resultadoHTML(ref.tema, g, objetivoSeg(ref.tema))}
     <div class="btnrow"><a class="btn sm" href="#/grabar/${id}">Grabar de nuevo</a><button class="btn ghost sm" data-act="int-borrar" data-k="ens:${id}:${f}" data-id="${id}" data-f="${f}">Borrar este intento</button></div>`;
   cleanup = () => { if (g.url) URL.revokeObjectURL(g.url); };
@@ -2805,12 +2808,19 @@ ROUTES.grabar = (id) => {
   let html = `${t.pie ? `<section class="card col" style="gap:4px;background:var(--bg)"><span class="small muted">Antes habla ${esc(t.pie.persona)}</span><span style="line-height:1.5;font-style:italic">"${esc(t.pie.texto)}"</span></section>` : ''}
     ${evaluando ? `<span class="small" style="color:var(--accent)">Evaluando ${evaluando === 1 ? 'otra intervención' : evaluando + ' intervenciones'} en segundo plano. Podés seguir grabando.</span>` : ''}
     <span class="small muted">Objetivo: unos ${fmtSeg(obj)}, al ritmo del guion del grupo (${PPM_GRUPO} palabras por minuto). Decilo de memoria, sin mirar el texto.</span>`;
-  if (g && (g.estado === 'pie' || g.estado === 'preparando')) {
+  if (rapida && rapida.id === id) {
+    const r = rapida;
+    html += r.estado === 'cuenta' ? `<div class="col" style="align-items:center;gap:10px;padding:18px 0"><span class="small muted">Leé el pie y arrancá cuando llegue a cero</span><span id="rp-cuenta" style="font:600 56px/1 'Space Grotesk',sans-serif">${r.cuenta}</span><button class="btn ghost sm" data-act="rp-cancel">Cancelar</button></div>`
+      : `<div class="col" style="align-items:center;gap:12px;padding:18px 0"><span class="small" style="color:var(--accent);font-weight:600">Práctica rápida: te escucha el teléfono</span><span id="gr-reloj" style="font:600 44px/1 'Space Grotesk',sans-serif">0:00</span>
+        <span id="rp-vivo" class="small muted" style="min-height:2.6em;text-align:center;line-height:1.3"></span>
+        <button class="btn block" data-act="rp-stop" style="background:#9A1B1B">Terminar</button><button class="btn ghost sm" data-act="rp-cancel">Descartar</button></div>`;
+  } else if (g && (g.estado === 'pie' || g.estado === 'preparando')) {
     html += `<div class="col" style="align-items:center;gap:12px;padding:18px 0"><span class="spinner"></span><b>${g.estado === 'pie' ? `Escuchá el pie de ${esc(t.pie.persona)}...` : 'Preparando el micrófono...'}</b><span class="small muted">Cuando termina, empieza a grabar solo.</span><button class="btn ghost sm" data-act="gr-stop">Cancelar</button></div>`;
   } else if (!g || g.estado === 'grabando') {
     const rec = g && g.estado === 'grabando';
     html += `${rec && g.video ? '<video id="gr-vivo" muted playsinline style="width:100%;border-radius:12px;background:#000;transform:scaleX(-1)"></video>' : ''}
       <div class="col" style="align-items:center;gap:12px;padding:18px 0"><span id="gr-reloj" style="font:600 44px/1 'Space Grotesk',sans-serif">${fmtSeg(rec ? g.seg : 0)}</span>
+      ${!rec && !otra && (window.SpeechRecognition || window.webkitSpeechRecognition) ? `<button class="btn block" data-act="rp-start" style="background:var(--ok)">Práctica rápida: resultado al instante</button><span class="small muted" style="text-align:center;line-height:1.4">Te escucha el reconocimiento de voz del teléfono: tiempo, pausas y palabras sin esperar a Gemini. No guarda el audio.</span>` : ''}
       ${rec ? `${g.estado2 === 'pausa' ? '<b style="color:var(--warn)">En pausa</b>' : ''}<button class="btn block" data-act="gr-stop" style="background:#9A1B1B">Terminar</button>${g.examen ? '' : `<button class="btn ghost sm" data-act="gr-pausa">${g.estado2 === 'pausa' ? 'Seguir grabando' : 'Pausar'}</button>`}${g.examen ? '<span class="small muted" style="text-align:center;line-height:1.5">Modo examen: si te trabás, seguí. Respirá, retomá desde la última idea que recuerdes o decilo con tus palabras.</span>' : `<button class="btn ghost sm" data-act="gr-reini">Me equivoqué: reiniciar</button>${g.reinicios ? `<span class="small muted">Reinicios en este intento: ${g.reinicios}</span>` : ''}`}` : otra ? `<span class="small muted">Hay otra grabación en curso.</span><a class="btn block" href="#/grabar/${otra.id}">Volver a esa grabación</a>` : `<button class="btn block" data-act="gr-start">${I.mic} Empezar a grabar</button>
       ${t.pie ? `<label class="check" style="border:none;padding:0"><input type="checkbox" data-act="gr-pie" ${sessionStorage.getItem('gr-pie') !== '0' ? 'checked' : ''}><span>Escuchar el pie de ${esc(t.pie.persona)} antes de empezar</span></label>` : ''}
       <label class="check" style="border:none;padding:0"><input type="checkbox" data-act="gr-auto" ${sessionStorage.getItem('gr-auto') === '1' ? 'checked' : ''}><span>Evaluar automáticamente al terminar</span></label>
@@ -2820,12 +2830,91 @@ ROUTES.grabar = (id) => {
     html += resultadoHTML(t, g, obj);
     html += `<div class="btnrow"><button class="btn ghost sm" data-act="gr-otra">Grabar de nuevo</button>${k < lista.length - 1 ? `<a class="btn sm" href="#/grabar/${lista[k + 1].id}">Siguiente intervención</a>` : ''}</div>`;
   }
-  if (hist.length) html += `<section class="card col" style="gap:4px"><span class="small muted">Tus últimos intentos</span>${hist.slice().reverse().map((h) => { const txt = `${new Date(h.f).toLocaleString('es-AR', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' })} · ${fmtSeg(h.seg)} · ${h.pct}% exacto${h.sentido != null ? ` · ${h.sentido}% con el sentido` : ''}`; return h.guardado ? `<a class="small" href="#/intento/${id}/${h.f}" style="color:var(--accent);font-weight:500;padding:4px 0">${txt} · Ver corrección</a>` : `<span class="small" style="padding:4px 0">${txt}</span>`; }).join('')}</section>`;
+  if (hist.length) html += `<section class="card col" style="gap:4px"><span class="small muted">Tus últimos intentos</span>${hist.slice().reverse().map((h) => { const txt = `${new Date(h.f).toLocaleString('es-AR', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' })} · ${fmtSeg(h.seg)} · ${h.pct}% exacto${h.sentido != null ? ` · ${h.sentido}% con el sentido` : ''}${h.rapida ? ' · rápida' : ''}`; return h.guardado ? `<a class="small" href="#/intento/${id}/${h.f}" style="color:var(--accent);font-weight:500;padding:4px 0">${txt} · Ver corrección</a>` : `<span class="small" style="padding:4px 0">${txt}</span>`; }).join('')}</section>`;
   html += `<div class="btnrow">${k > 0 ? `<a class="btn ghost sm" href="#/grabar/${lista[k - 1].id}">Anterior</a>` : ''}<a class="btn ghost sm" href="#/memo/${id}">Repasar el texto</a></div>
     <p class="small muted" style="line-height:1.5">El porcentaje sale de comparar lo que transcribe Gemini con tu guion, así que si entiende mal una palabra cuenta como error. La pronunciación y la expresión son una opinión de la IA: tomalas como guía.</p>`;
   view.innerHTML = html;
   if (g && g.estado === 'grabando' && g.video) { const v = $('#gr-vivo'); if (v) { v.srcObject = g.stream; v.play().catch(() => {}); } }
 };
+
+
+// ---------- Práctica rápida: reconocimiento de voz del teléfono, sin Gemini ----------
+// Mide tiempo, pausas, ritmo y palabras al instante. No graba audio.
+let rapida = null; // { id, sr, t0, finales, interino, eventos[], estado, fin, cuenta, cortes }
+const MULETILLAS = ['eh', 'em', 'este', 'bueno', 'osea', 'digamos', 'nada', 'tipo'];
+function rapidaIniciar(id) {
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SR) { toast('Este navegador no tiene reconocimiento de voz. Usá "Grabar de memoria".'); return; }
+  const t = TEMAS.get(id)?.tema;
+  const r = rapida = { id, finales: [], interino: '', eventos: [], estado: 'cuenta', cuenta: t?.pie ? 3 : 0, cortes: 0 };
+  const nuevo = () => {
+    const sr = new SR(); r.sr = sr;
+    sr.lang = 'es-AR'; sr.continuous = true; sr.interimResults = true;
+    sr.onresult = (e) => {
+      if (r.estado !== 'hablando' && r.estado !== 'cerrando') return;
+      if (r.estado === 'hablando') r.eventos.push(Date.now());
+      let inter = '';
+      for (let k = e.resultIndex; k < e.results.length; k++) {
+        if (e.results[k].isFinal) r.finales.push(e.results[k][0].transcript);
+        else inter += e.results[k][0].transcript;
+      }
+      r.interino = inter;
+      const o = $('#rp-vivo'); if (o) o.textContent = (r.finales.join(' ') + ' ' + inter).split(/\s+/).slice(-14).join(' ');
+    };
+    sr.onerror = (e) => { if (e.error === 'not-allowed') { toast('Permití el micrófono y el reconocimiento de voz (en iPhone: Siri y Dictado activados).'); rapidaCancelar(); } };
+    sr.onend = () => {
+      if (rapida !== r || r.estado !== 'hablando') return;
+      if (r.interino) { r.finales.push(r.interino); r.interino = ''; }
+      r.cortes++;
+      try { nuevo(); r.sr.start(); } catch (e) { r.cortadoA = (Date.now() - (r.t0 || Date.now())) / 1000; }
+    };
+  };
+  nuevo();
+  try { r.sr.start(); } catch (e) { toast('No pude usar el reconocimiento de voz: ' + e.message); rapida = null; return; }
+  const arrancar = () => { if (rapida !== r) return; r.finales = []; r.interino = ''; r.eventos = []; r.estado = 'hablando'; r.t0 = Date.now(); route();
+    r.timer = setInterval(() => { const o = $('#gr-reloj'); if (o) o.textContent = fmtSeg((Date.now() - r.t0) / 1000); }, 250); };
+  if (r.cuenta) {
+    route();
+    const tick = setInterval(() => { if (rapida !== r) return clearInterval(tick); r.cuenta--; if (r.cuenta <= 0) { clearInterval(tick); arrancar(); } else { const o = $('#rp-cuenta'); if (o) o.textContent = r.cuenta; } }, 1000);
+  } else arrancar();
+}
+function rapidaCancelar() { if (!rapida) return; const r = rapida; r.estado = 'fin'; clearInterval(r.timer); try { r.sr.abort(); } catch (e) {} rapida = null; route(); }
+function rapidaTerminar() {
+  const r = rapida; if (!r || r.estado !== 'hablando') return;
+  r.estado = 'cerrando'; clearInterval(r.timer);
+  const seg = (Date.now() - r.t0) / 1000;
+  try { r.sr.stop(); } catch (e) {}
+  setTimeout(() => {
+    r.estado = 'fin';
+    const ref = TEMAS.get(r.id); if (!ref) return;
+    const t = ref.tema;
+    const texto = [...r.finales, r.interino].join(' ').replace(/\s+/g, ' ').trim();
+    const cmp = compararGuion(guionDe(t), texto);
+    // Pausas: huecos de más de 1,5 s sin novedades del reconocimiento
+    const ev = [r.t0, ...r.eventos];
+    const pausas = [];
+    for (let k = 1; k < ev.length; k++) { const gap = (ev[k] - ev[k - 1]) / 1000; if (gap >= 1.5) pausas.push({ en: (ev[k - 1] - r.t0) / 1000, dur: gap }); }
+    const finalGap = (r.t0 + seg * 1000 - (r.eventos[r.eventos.length - 1] || r.t0)) / 1000;
+    const mul = {}; palabrasDe(texto).map(normPal).forEach((w) => { if (MULETILLAS.includes(w)) mul[w] = (mul[w] || 0) + 1; });
+    const f = Date.now();
+    const g = grabs[r.id] = { id: r.id, f, seg, estado: 'evaluado', rapida: true, url: '', res: { transcripcion: texto, cmp, pausas, muletillasLocal: mul, cortadoA: r.cortadoA, silencioFinal: finalGap } };
+    const h = state.settings.ensayosVoz || {}; (h[r.id] = h[r.id] || []).push({ f, seg: Math.round(seg), pct: cmp.pct, rapida: true, guardado: true }); h[r.id] = h[r.id].slice(-10);
+    state.settings.ensayosVoz = h; save('settings');
+    kv.set(`ens:${r.id}:${f}`, { f, id: r.id, seg, rapida: true, res: g.res }).catch(() => {});
+    rapida = null;
+    if (location.hash === `#/grabar/${r.id}`) route();
+  }, 700);
+}
+function pausasHTML(res, seg) {
+  const p = res.pausas || [];
+  const largas = p.filter((x) => x.dur >= 3);
+  const mul = Object.entries(res.muletillasLocal || {});
+  return `<section class="card col" style="gap:6px"><b>Pausas y ritmo</b>
+    <span class="small" style="line-height:1.5">${p.length ? `${p.length} pausa${p.length > 1 ? 's' : ''} de más de 1,5 s${largas.length ? `, ${largas.length} de más de 3 s (ahí probablemente buscabas la frase)` : ''}: ${p.slice(0, 8).map((x) => `en ${fmtSeg(x.en)} (${x.dur.toFixed(1)} s)`).join(', ')}.` : 'Sin pausas largas: hablaste de corrido.'}</span>
+    ${mul.length ? `<span class="small muted">Muletillas que reconoció: ${mul.map(([w, n]) => `${w} (${n})`).join(', ')}. El reconocimiento del teléfono suele omitir los "eh", así que puede haber más.</span>` : ''}
+    ${res.cortadoA ? `<span class="small" style="color:#9A1B1B">El reconocimiento se cortó a los ${fmtSeg(res.cortadoA)}: lo que dijiste después no se contó.</span>` : ''}
+    <span class="small muted">Las pausas se miden por los momentos en que el teléfono no reconocía voz: son aproximadas.</span></section>`;
+}
 
 // Memorizar: el texto se va ocultando por niveles; tocás una palabra tapada para verla.
 const NIVELES_MEMO = ['Texto completo', 'Una de cada tres palabras tapada', 'Dos de cada tres tapadas', 'Solo la primera letra', 'Todo tapado'];
@@ -3072,6 +3161,9 @@ document.addEventListener('click', async (ev) => {
     case 'gr-start': { const gid = location.hash.split('/')[2]; const re = +(sessionStorage.getItem('gr-reinicios-' + gid) || 0); sessionStorage.removeItem('gr-reinicios-' + gid); await grabarInicio(gid, sessionStorage.getItem('gr-cam') === '1', false, re); break; }
     case 'gr-stop': grabarFin(); break;
     case 'gr-reini': grabarReiniciar(); break;
+    case 'rp-start': { const gid = location.hash.split('/')[2]; if (grabs[gid] && !['evaluando', 'parcial'].includes(grabs[gid].estado)) delete grabs[gid]; else if (grabs[gid]) delete grabs[gid]; rapidaIniciar(gid); break; }
+    case 'rp-stop': rapidaTerminar(); break;
+    case 'rp-cancel': rapidaCancelar(); break;
     case 'int-borrar': { await kv.del(el.dataset.k); const h = state.settings.ensayosVoz || {}; h[el.dataset.id] = (h[el.dataset.id] || []).filter((x) => String(x.f) !== el.dataset.f); save('settings'); toast('Intento borrado'); location.hash = `#/grabar/${el.dataset.id}`; break; }
     case 'gr-otra': { const gid = location.hash.split('/')[2]; const og = grabs[gid];
       if (og) { if (!['evaluando', 'parcial'].includes(og.estado) && og.url) URL.revokeObjectURL(og.url); delete grabs[gid]; } // si se está evaluando, sigue en segundo plano y se guarda en Tus últimos intentos
