@@ -229,3 +229,6 @@ input[type=search]{width:100%;border:1px solid var(--line2);border-radius:12px;b
 
 .gr-falta{color:#9A1B1B;text-decoration-thickness:2px}
 .gr-extra{background:#FFE3A3;border-radius:3px;padding:0 2px}
+
+.gr-eq{background:#D7F2E6;color:#0B6650;border-radius:3px;padding:0 2px}
+.gr-guion{color:var(--muted);font-size:12px}
