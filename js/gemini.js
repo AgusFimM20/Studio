@@ -128,7 +128,7 @@ async function generateInteractions(settings, model, { parts, system, json, temp
   return json ? parseJSON(text) : text;
 }
 
-async function generateGemini(settings, { parts, system, json = false, temperature = 0.4, onWait }) {
+async function generateGemini(settings, { parts, system, json = false, temperature = 0.4, onWait, rapido = false }) {
   const key = settings.geminiKey;
   const models = [settings.geminiModel, ...FALLBACK_MODELS].filter((m, i, a) => m && a.indexOf(m) === i);
   let lastErr;
@@ -139,9 +139,16 @@ async function generateGemini(settings, { parts, system, json = false, temperatu
         generationConfig: { temperature, ...(json ? { responseMimeType: 'application/json' } : {}) },
       };
       if (system) body.systemInstruction = { parts: [{ text: system }] };
-      const res = await call(key, `/v1beta/models/${model}:generateContent`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
-      }, 6, onWait);
+      // rapido: menos "pensamiento" del modelo para responder antes (si el modelo no lo acepta, se reintenta sin eso)
+      if (rapido) body.generationConfig.thinkingConfig = /2\.5/.test(model) ? { thinkingBudget: /pro/.test(model) ? 128 : 0 } : { thinkingLevel: 'low' };
+      let res;
+      try {
+        res = await call(key, `/v1beta/models/${model}:generateContent`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }, 6, onWait);
+      } catch (e) {
+        if (!rapido || e.status !== 400) throw e;
+        delete body.generationConfig.thinkingConfig;
+        res = await call(key, `/v1beta/models/${model}:generateContent`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }, 6, onWait);
+      }
       const data = await res.json();
       try { usageHook({ tokens: data.usageMetadata?.totalTokenCount || 0 }); } catch (e) {}
       const text = ((data.candidates || [])[0]?.content?.parts || []).map((p) => p.text || '').join('');
