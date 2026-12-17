@@ -128,9 +128,9 @@ async function generateInteractions(settings, model, { parts, system, json, temp
   return json ? parseJSON(text) : text;
 }
 
-async function generateGemini(settings, { parts, system, json = false, temperature = 0.4, onWait, rapido = false }) {
+async function generateGemini(settings, { parts, system, json = false, temperature = 0.4, onWait, rapido = false, modelos = [] }) {
   const key = settings.geminiKey;
-  const models = [settings.geminiModel, ...FALLBACK_MODELS].filter((m, i, a) => m && a.indexOf(m) === i);
+  const models = [...modelos, settings.geminiModel, ...FALLBACK_MODELS].filter((m, i, a) => m && a.indexOf(m) === i);
   let lastErr;
   for (const model of models) {
     try {

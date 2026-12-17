@@ -8,7 +8,7 @@ import * as player from './player.js';
 import * as sync from './sync.js';
 import { DIAGRAMS, renderDiagram } from './diagrams.js';
 
-export const VERSION = '0.8.6';
+export const VERSION = '0.8.7';
 const $ = (sel, el = document) => el.querySelector(sel);
 const view = $('#view');
 
@@ -2570,9 +2570,27 @@ async function grabarInicio(id, video) {
       g.url = URL.createObjectURL(g.blob);
       g.estado = 'listo'; clearInterval(g.timer);
       if (grab === g) grab = null;
-      if (location.hash === `#/grabar/${id}`) route();
+      const cerrar = () => {
+        if (g.vivo && g.vivo.trim().split(/\s+/).length >= 3) g.rapida = compararGuion(guionDe(t), g.vivo);
+        if (hayIA()) evaluarGrabacion(t, g); else if (location.hash === `#/grabar/${id}`) route();
+      };
+      if (g.sr) { try { g.sr.onend = null; g.sr.stop(); } catch (e) {} setTimeout(cerrar, 600); } else cerrar();
     };
     g.estado = 'grabando'; g.t0 = Date.now(); rec.start(1000);
+    // Reconocimiento de voz del teléfono en vivo, para una comparación instantánea (si el navegador lo permite)
+    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    // En iPhone y iPad el reconocimiento compite con la grabación por el micrófono: ahí no se usa.
+    const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    if (SR && !ios) {
+      try {
+        g.vivo = ''; const sr = new SR(); g.sr = sr;
+        sr.lang = 'es-AR'; sr.continuous = true; sr.interimResults = false;
+        sr.onresult = (e) => { for (let k = e.resultIndex; k < e.results.length; k++) if (e.results[k].isFinal) g.vivo += ' ' + e.results[k][0].transcript; };
+        sr.onend = () => { if (g.estado === 'grabando') { try { sr.start(); } catch (e) {} } };
+        sr.onerror = () => {};
+        sr.start();
+      } catch (e) { g.sr = null; }
+    }
     g.timer = setInterval(() => { g.seg = (Date.now() - g.t0) / 1000; const o = $('#gr-reloj'); if (o) o.textContent = fmtSeg(g.seg); }, 250);
     route();
     if (video) { const vv = $('#gr-vivo'); if (vv) { vv.srcObject = stream; vv.play().catch(() => {}); } }
@@ -2593,9 +2611,19 @@ function grabarFin() {
   }
 }
 
+// Modelos livianos para transcribir rápido (si no existen, se usa el modelo normal).
+function modelosLivianos() {
+  const m = state.settings.geminiModel || '';
+  return [/-flash$/.test(m) ? m + '-lite' : '', 'gemini-2.5-flash-lite'].filter(Boolean);
+}
+// Dos pedidos en paralelo: uno corto que solo transcribe (para el porcentaje, llega primero)
+// y otro con la devolución de pronunciación, expresión y ejercicios.
 async function evaluarGrabacion(t, g) {
   if (!hayIA()) { g.error = 'Para evaluar hace falta la clave de Gemini (Más, Ajustes). El tiempo ya lo tenés.'; if (location.hash === `#/grabar/${t.id}`) route(); return; }
-  g.estado = 'evaluando'; g.error = ''; if (location.hash === `#/grabar/${t.id}`) route();
+  g.estado = 'evaluando'; g.error = ''; g.res = null; if (location.hash === `#/grabar/${t.id}`) route();
+  const aca = () => location.hash === `#/grabar/${t.id}`;
+  const nom = t.nombre.replace(/^\d+\.\s*/, '');
+  const onWait = (sec) => { const o = $('#gr-est'); if (o) o.textContent = `Límite gratuito: sigo en ${sec} s...`; };
   try {
     let part;
     if (g.video) {
@@ -2607,22 +2635,32 @@ async function evaluarGrabacion(t, g) {
       part = { inline_data: { mime_type: 'audio/wav', data: await G.fileToBase64(wav) } };
     }
     const guion = guionDe(t);
-    const r = await G.generate(state.settings, { json: true, rapido: true, temperature: 0.2, onWait: (sec) => { const o = $('#gr-est'); if (o) o.textContent = `Límite gratuito: sigo en ${sec} s...`; }, parts: [part, { text: `Es un ensayo de una defensa oral de tesis en español rioplatense. La persona dice de memoria este fragmento de su guion:
+    const pTrans = G.generate(state.settings, { json: true, rapido: true, temperature: 0, onWait, modelos: modelosLivianos(), parts: [part, { text: `Transcribí EXACTAMENTE lo que se dice en esta grabación en español rioplatense, palabra por palabra, incluidas muletillas, repeticiones y errores. Es un ensayo de este guion, que sirve solo para escribir igual los números y normas (por ejemplo 1330/2004); no corrijas hacia el guion:
 """${guion}"""
-1. Transcribí EXACTAMENTE lo que dice en la grabación, palabra por palabra, incluidas muletillas, repeticiones y errores. No corrijas hacia el guion. Si dice un número o una norma igual que en el guion, escribilo con el mismo formato que el guion (por ejemplo 1330/2004).
-2. Evaluá la pronunciación y la claridad: qué palabras o siglas se entienden mal (por ejemplo CTIT, números de normas), si se come finales, si habla muy rápido o muy bajo.
-3. Evaluá la expresión oral: entonación, pausas, seguridad, muletillas y ritmo.${g.video ? '\n4. Como hay video, evaluá también lenguaje corporal: mirada, gestos, postura y expresión de la cara.' : ''}
-Sé concreto y honesto, sin exagerar elogios. Devolvé SOLO JSON:
-{"transcripcion": "...", "claridad": "buena|aceptable|mejorable", "pronunciacion": "dos o tres oraciones", "palabras_dificiles": ["..."], "muletillas": ["..."], "expresion": "dos o tres oraciones"${g.video ? ', "cuerpo": "dos o tres oraciones"' : ''}, "consejo": "el cambio más importante para el próximo intento, en una oración", "ejercicios": [{"titulo": "nombre corto", "como": "cómo hacerlo paso a paso, en dos o tres oraciones, apuntado a lo que falló en ESTA grabación (frases que olvidó o cambió, palabras que pronunció mal, ritmo, muletillas)"}]}
-Incluí de 2 a 4 ejercicios, solo sobre lo que necesita mejorar.` }] });
-    const cmp = compararGuion(guion, r.transcripcion || '');
-    g.res = { ...r, cmp };
-    const h = state.settings.ensayosVoz || {}; (h[t.id] = h[t.id] || []).push({ f: Date.now(), seg: Math.round(g.seg), pct: cmp.pct }); h[t.id] = h[t.id].slice(-10);
-    state.settings.ensayosVoz = h; save('settings');
+Devolvé SOLO JSON: {"transcripcion": "..."}` }] })
+      .then((r) => {
+        const cmp = compararGuion(guion, r.transcripcion || '');
+        g.res = { ...(g.res || {}), transcripcion: r.transcripcion || '', cmp };
+        if (g.estado === 'evaluando') g.estado = 'parcial';
+        const h = state.settings.ensayosVoz || {}; (h[t.id] = h[t.id] || []).push({ f: Date.now(), seg: Math.round(g.seg), pct: cmp.pct }); h[t.id] = h[t.id].slice(-10);
+        state.settings.ensayosVoz = h; save('settings');
+        if (aca()) route();
+      });
+    const pDev = G.generate(state.settings, { json: true, rapido: true, temperature: 0.3, onWait, parts: [part, { text: `Es un ensayo de una defensa oral de tesis en español rioplatense. La persona dice de memoria este fragmento de su guion:
+"""${guion}"""
+Evaluá la pronunciación y la claridad (palabras o siglas que se entienden mal, como CTIT o números de normas; si se come finales; si habla muy rápido o muy bajo) y la expresión oral (entonación, pausas, seguridad, muletillas, ritmo).${g.video ? ' Como hay video, evaluá también mirada, gestos, postura y expresión de la cara.' : ''}
+Sé concreto y breve, sin exagerar elogios. Devolvé SOLO JSON:
+{"claridad": "buena|aceptable|mejorable", "pronunciacion": "dos oraciones", "palabras_dificiles": ["..."], "muletillas": ["..."], "expresion": "dos oraciones"${g.video ? ', "cuerpo": "dos oraciones"' : ''}, "consejo": "el cambio más importante, en una oración", "ejercicios": [{"titulo": "nombre corto", "como": "cómo hacerlo, en dos oraciones, apuntado a lo que falló en esta grabación"}]}
+De 2 a 3 ejercicios.` }] })
+      .then((r) => { g.res = { ...(g.res || {}), ...r, transcripcion: g.res?.transcripcion ?? r.transcripcion, cmp: g.res?.cmp }; });
+    const [a, b] = await Promise.allSettled([pTrans, pDev]);
+    if (a.status === 'rejected' && b.status === 'rejected') throw a.reason;
+    if (a.status === 'rejected') g.error = 'No se pudo transcribir para el porcentaje: ' + (a.reason?.message || '');
+    if (b.status === 'rejected') g.error = 'No llegó la devolución de pronunciación y expresión: ' + (b.reason?.message || '');
     g.estado = 'evaluado';
   } catch (e) { g.estado = 'listo'; g.error = e.message || String(e); }
-  if (location.hash === `#/grabar/${t.id}`) route();
-  else toast(g.estado === 'evaluado' ? `Lista la evaluación de "${t.nombre.replace(/^\d+\.\s*/, '')}"` : `No se pudo evaluar "${t.nombre.replace(/^\d+\.\s*/, '')}"`);
+  if (aca()) route();
+  else toast(g.estado === 'evaluado' ? `Lista la evaluación de "${nom}"` : `No se pudo evaluar "${nom}"`);
 }
 
 // Ejercicios: los de la IA según la grabación, más los fijos según los números.
@@ -2675,19 +2713,25 @@ ROUTES.grabar = (id) => {
     html += `<section class="card col" style="gap:8px"><div class="row" style="gap:8px;flex-wrap:wrap"><b style="font-size:20px">${fmtSeg(g.seg)}</b><span class="chip ${tiempo[0]}">${tiempo[1]}</span></div>
       <span class="small muted">Objetivo ${fmtSeg(obj)}.${ppm ? ` Tu ritmo: ${ppm} palabras por minuto (el guion del grupo va a ${PPM_GRUPO}).` : ''}</span>
       ${g.video ? `<video src="${g.url}" controls playsinline style="width:100%;border-radius:12px;background:#000"></video>` : `<audio src="${g.url}" controls style="width:100%"></audio>`}</section>`;
-    if (g.estado === 'evaluando') html += `<div class="card row small"><span class="spinner"></span><span id="gr-est">Escuchando tu grabación y comparándola con el guion...</span></div>`;
-    else if (g.estado === 'evaluado') {
-      const r = g.res, c = r.cmp;
-      html += `<section class="card col" style="gap:8px"><div class="row" style="gap:8px"><b style="font-size:20px">${c.pct}%</b><span class="small muted">del guion dicho tal cual · ${c.faltan} palabras faltaron o cambiaron${c.extra.length ? ` · ${c.extra.length} agregadas` : ''}</span></div>
+    if (!g.res?.cmp && g.rapida) {
+      const c = g.rapida;
+      html += `<section class="card col" style="gap:8px"><div class="row" style="gap:8px"><b style="font-size:20px">${c.pct}%</b><span class="small muted">comparación rápida con el reconocimiento de voz del teléfono</span></div>
+        <div class="gr-dif" style="line-height:1.75;font-size:15px">${c.marcas.map(([w, k]) => k === 'ok' ? esc(w) : k === 'falta' ? `<s class="gr-falta">${esc(w)}</s>` : `<mark class="gr-extra">${esc(w)}</mark>`).join(' ')}</div></section>`;
+    }
+    if (g.estado === 'evaluando' || g.estado === 'parcial') html += `<div class="card row small"><span class="spinner"></span><span id="gr-est">${g.estado === 'evaluando' ? 'Transcribiendo tu grabación...' : 'Ya está el porcentaje. Falta la devolución de pronunciación y expresión...'}</span></div>`;
+    if (g.res?.cmp || (g.estado === 'evaluado' && g.res)) {
+      const r = g.res, c = r.cmp || compararGuion(guionDe(t), '');
+      html += `${r.cmp ? `<section class="card col" style="gap:8px"><div class="row" style="gap:8px"><b style="font-size:20px">${c.pct}%</b><span class="small muted">del guion dicho tal cual · ${c.faltan} palabras faltaron o cambiaron${c.extra.length ? ` · ${c.extra.length} agregadas` : ''}</span></div>
         <div class="small muted">Tachado: lo que faltó o cambiaste. Resaltado: lo que agregaste.</div>
-        <div class="gr-dif" style="line-height:1.75;font-size:15px">${c.marcas.map(([w, k]) => k === 'ok' ? esc(w) : k === 'falta' ? `<s class="gr-falta">${esc(w)}</s>` : `<mark class="gr-extra">${esc(w)}</mark>`).join(' ')}</div></section>
-        <section class="card col" style="gap:6px"><b>Pronunciación y claridad: ${esc(r.claridad || '')}</b><span style="line-height:1.5">${esc(r.pronunciacion || '')}</span>${(r.palabras_dificiles || []).length ? `<span class="small muted">Se entienden menos: ${r.palabras_dificiles.map(esc).join(', ')}</span>` : ''}</section>
-        <section class="card col" style="gap:6px"><b>Expresión</b><span style="line-height:1.5">${esc(r.expresion || '')}</span>${(r.muletillas || []).length ? `<span class="small muted">Muletillas: ${r.muletillas.map(esc).join(', ')}</span>` : ''}</section>
+        <div class="gr-dif" style="line-height:1.75;font-size:15px">${c.marcas.map(([w, k]) => k === 'ok' ? esc(w) : k === 'falta' ? `<s class="gr-falta">${esc(w)}</s>` : `<mark class="gr-extra">${esc(w)}</mark>`).join(' ')}</div></section>` : ''}
+        ${r.pronunciacion ? `<section class="card col" style="gap:6px"><b>Pronunciación y claridad: ${esc(r.claridad || '')}</b><span style="line-height:1.5">${esc(r.pronunciacion || '')}</span>${(r.palabras_dificiles || []).length ? `<span class="small muted">Se entienden menos: ${r.palabras_dificiles.map(esc).join(', ')}</span>` : ''}</section>
+` : ''}
+        ${r.expresion ? `<section class="card col" style="gap:6px"><b>Expresión</b><span style="line-height:1.5">${esc(r.expresion || '')}</span>${(r.muletillas || []).length ? `<span class="small muted">Muletillas: ${r.muletillas.map(esc).join(', ')}</span>` : ''}</section>` : ''}
         ${r.cuerpo ? `<section class="card col" style="gap:6px"><b>Postura y gestos</b><span style="line-height:1.5">${esc(r.cuerpo)}</span></section>` : ''}
         ${r.consejo ? `<section class="card col" style="gap:6px;border-color:var(--accent)"><b>Para el próximo intento</b><span style="line-height:1.5">${esc(r.consejo)}</span></section>` : ''}
-        ${ejerciciosHTML(t, g, r)}
+        ${g.estado === 'evaluado' && r.cmp ? ejerciciosHTML(t, g, r) : ''}
         <details class="card" style="padding:4px 16px"><summary style="cursor:pointer;padding:10px 0;font-weight:500">Lo que entendió que dijiste</summary><p class="small" style="line-height:1.6">${esc(r.transcripcion || '')}</p></details>`;
-    } else html += `<button class="btn block" data-act="gr-eval">${I.sparkle} Evaluar: palabras, pronunciación y expresión</button>`;
+    } else if (g.estado === 'listo') html += `<button class="btn block" data-act="gr-eval">${I.sparkle} Evaluar: palabras, pronunciación y expresión</button>`;
     if (g.error) html += `<div class="card small" style="color:#9A1B1B">${esc(g.error)}</div>`;
     html += `<div class="btnrow"><button class="btn ghost sm" data-act="gr-otra">Grabar de nuevo</button>${k < lista.length - 1 ? `<a class="btn sm" href="#/grabar/${lista[k + 1].id}">Siguiente intervención</a>` : ''}</div>`;
   }
