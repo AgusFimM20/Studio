@@ -8,7 +8,7 @@ import * as player from './player.js';
 import * as sync from './sync.js';
 import { DIAGRAMS, renderDiagram } from './diagrams.js';
 
-export const VERSION = '0.9.0';
+export const VERSION = '0.9.1';
 const $ = (sel, el = document) => el.querySelector(sel);
 const view = $('#view');
 
@@ -672,6 +672,7 @@ ROUTES.tema = (id) => {
       ${it.tarjetas.length ? `<a class="btn ghost sm" href="#/repaso/tema/${id}">Tarjetas</a>` : ''}
       ${t.tipo === 'guion' ? `<a class="btn sm" href="#/ensayo/${id}">${I.clock} Ensayar con cronómetro</a>` : ''}
       ${t.memo ? `<a class="btn sm" href="#/memo/${id}">Memorizar</a>${/dimensi/i.test(t.nombre) ? '' : `<a class="btn sm" href="#/grabar/${id}">${I.mic} Grabar de memoria</a>`}` : ''}
+      ${t.memo && !/dimensi/i.test(t.nombre) ? botonBucle(t, u).replace('btn ghost block', 'btn sm') : ''}
     </div>
     ${state.audios[id] ? `<div class="row small muted" style="gap:8px">${I.head.replace('width="22" height="22"', 'width="16" height="16"')}<span class="grow">Audio con voz natural descargado · ${Math.max(1, Math.round((state.audios[id].dur || 0) / 60))} min</span><button class="btn ghost sm" style="height:32px;font-size:12px" data-act="share-audio" data-id="${id}">Guardar en Archivos</button></div>` : ''}
     ${panelPregunta(id)}
@@ -2916,6 +2917,54 @@ function pausasHTML(res, seg) {
     <span class="small muted">Las pausas se miden por los momentos en que el teléfono no reconocía voz: son aproximadas.</span></section>`;
 }
 
+
+// ---------- Escuchar en bucle tu texto (voz del teléfono, pantalla encendida) ----------
+let bucle = null; // { ids, frases, k, vuelta, wl }
+function bucleFrases(ids) {
+  return ids.flatMap((id) => { const t = TEMAS.get(id)?.tema; return t ? oraciones(guionDe(t).replace(/\(Maximiliano:[^)]*\)/g, '')) : []; });
+}
+async function bucleIniciar(ids) {
+  bucleDetener(false);
+  if (!window.speechSynthesis) { toast('Este navegador no puede leer en voz alta.'); return; }
+  const b = bucle = { ids, frases: bucleFrases(ids), k: 0, vuelta: 1 };
+  try { b.wl = await navigator.wakeLock?.request('screen'); } catch (e) {}
+  audioSesion('playback');
+  const vs = speechSynthesis.getVoices();
+  const voz = vs.find((x) => /^es[-_]AR/i.test(x.lang)) || vs.find((x) => /^es[-_](US|MX|419)/i.test(x.lang)) || vs.find((x) => /^es/i.test(x.lang));
+  const decir = () => {
+    if (bucle !== b) return;
+    if (b.k >= b.frases.length) { b.k = 0; b.vuelta++; setTimeout(decir, 2500); refrescarBucle(); return; }
+    const u = new SpeechSynthesisUtterance(b.frases[b.k]);
+    u.lang = 'es-AR'; u.rate = +(sessionStorage.getItem('bucle-vel') || 0.95); if (voz) u.voice = voz;
+    u.onend = () => { b.k++; setTimeout(decir, 250); };
+    u.onerror = () => { b.k++; setTimeout(decir, 250); };
+    speechSynthesis.speak(u);
+  };
+  if (speechSynthesis.speaking) speechSynthesis.cancel();
+  decir(); refrescarBucle();
+}
+function bucleDetener(re = true) {
+  if (!bucle) return;
+  const b = bucle; bucle = null;
+  try { speechSynthesis.cancel(); } catch (e) {}
+  try { b.wl?.release(); } catch (e) {}
+  audioSesion('auto');
+  if (re) refrescarBucle();
+}
+function refrescarBucle() {
+  let bar = document.getElementById('bucle-bar');
+  if (!bucle) { bar?.remove(); return; }
+  if (!bar) { bar = document.createElement('div'); bar.id = 'bucle-bar'; bar.style.cssText = 'position:fixed;left:12px;right:12px;bottom:calc(76px + env(safe-area-inset-bottom));z-index:60;background:#14161C;color:#fff;border-radius:14px;padding:12px 14px;display:flex;gap:10px;align-items:center;box-shadow:0 6px 24px rgba(0,0,0,.25)'; document.body.appendChild(bar); }
+  bar.innerHTML = `<span style="flex:1;font-size:14px;line-height:1.3">Leyendo en bucle · vuelta ${bucle.vuelta}<br><span style="opacity:.7;font-size:12px">No bloquees la pantalla</span></span><button class="btn sm" data-act="bucle-stop" style="background:#fff;color:#14161C">Detener</button>`;
+}
+function botonBucle(t, u) {
+  // El escenario 6 se escucha entero (E6A, E6B y E6C), sin la parte de Lautaro.
+  const memos = u.temas.filter((x) => x.memo && !/dimensi/i.test(x.nombre));
+  const e6 = memos.filter((x) => /E6|Escenario 6/i.test(x.nombre));
+  const ids = e6.includes(t) ? e6.map((x) => x.id) : [t.id];
+  return `<button class="btn ghost block" data-act="bucle" data-ids="${ids.join(',')}">${I.headphones || ''} Escuchar ${ids.length > 1 ? 'el escenario 6 completo (E6A, E6B y E6C)' : 'esta parte'} en bucle</button>`;
+}
+
 // Memorizar: el texto se va ocultando por niveles; tocás una palabra tapada para verla.
 const NIVELES_MEMO = ['Texto completo', 'Una de cada tres palabras tapada', 'Dos de cada tres tapadas', 'Solo la primera letra', 'Todo tapado'];
 ROUTES.memo = (id) => {
@@ -2944,7 +2993,7 @@ ROUTES.memo = (id) => {
     ${t.sigue ? `<span class="small muted">Después sigue ${esc(t.sigue)}.</span>` : ''}
     <div class="btnrow">${k > 0 ? `<a class="btn ghost sm" href="#/memo/${lista[k - 1].id}">Anterior</a>` : ''}${nivel < 4 ? `<button class="btn sm" data-act="memo-nivel" data-v="${nivel + 1}">Tapar más</button>` : ''}${k < lista.length - 1 ? `<a class="btn ${nivel === 4 ? '' : 'ghost'} sm" href="#/memo/${lista[k + 1].id}">Siguiente intervención</a>` : ''}</div>
     ${(t.tarjetas || []).length ? `<a class="btn ghost block" href="#/repaso/tema/${id}">Tarjetas de esta intervención</a>` : ''}
-    ${/dimensi/i.test(t.nombre) ? '' : `<a class="btn ghost block" href="#/grabar/${id}">${I.mic} Grabar de memoria y evaluar</a>`}`;
+    ${/dimensi/i.test(t.nombre) ? '' : `<a class="btn ghost block" href="#/grabar/${id}">${I.mic} Grabar de memoria y evaluar</a>${botonBucle(t, u)}`}`;
 };
 
 // ---------- Defensa de tesis ----------
@@ -3161,6 +3210,8 @@ document.addEventListener('click', async (ev) => {
     case 'gr-start': { const gid = location.hash.split('/')[2]; const re = +(sessionStorage.getItem('gr-reinicios-' + gid) || 0); sessionStorage.removeItem('gr-reinicios-' + gid); await grabarInicio(gid, sessionStorage.getItem('gr-cam') === '1', false, re); break; }
     case 'gr-stop': grabarFin(); break;
     case 'gr-reini': grabarReiniciar(); break;
+    case 'bucle': bucleIniciar(el.dataset.ids.split(',')); break;
+    case 'bucle-stop': bucleDetener(); break;
     case 'rp-start': { const gid = location.hash.split('/')[2]; if (grabs[gid] && !['evaluando', 'parcial'].includes(grabs[gid].estado)) delete grabs[gid]; else if (grabs[gid]) delete grabs[gid]; rapidaIniciar(gid); break; }
     case 'rp-stop': rapidaTerminar(); break;
     case 'rp-cancel': rapidaCancelar(); break;
